@@ -1,5 +1,4 @@
 #include "NGJPlayer.h"
-#include "InputMappingContext.h"
 #include "InputActionValue.h"
 #include "InputAction.h"
 #include "Camera/CameraComponent.h"
@@ -7,11 +6,15 @@
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "EnhancedInputSubsystems.h"
-#include "Character/NGJCharacter.h"
 #include "EnhancedInputComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
 
 ANGJPlayer::ANGJPlayer()
 {
+	{
+		GetCharacterMovement()->bUseFlatBaseForFloorChecks = true;
+	}
+	
 	{
 		SpringArmComponent = CreateDefaultSubobject<USpringArmComponent>(TEXT("SpringArmComponent"));
 		SpringArmComponent->SetupAttachment(GetCapsuleComponent());
@@ -41,6 +44,9 @@ void ANGJPlayer::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent
 	if (UEnhancedInputComponent* EIC = Cast<UEnhancedInputComponent>(PlayerInputComponent))
 	{
 		EIC->BindAction(MoveAction, ETriggerEvent::Triggered, this, &ThisClass::DoMove);
+		EIC->BindAction(DashAction, ETriggerEvent::Started, this, &ThisClass::DoDash);
+		EIC->BindAction(AttackAction, ETriggerEvent::Started, this, &ThisClass::DoAttack);
+		EIC->BindAction(Skill1Action, ETriggerEvent::Started, this, &ThisClass::DoSkill1);
 	}
 }
 
@@ -67,4 +73,19 @@ void ANGJPlayer::DoMove(const FInputActionValue& InputActionValue)
 	{
 		AddMovementInput(FVector::ForwardVector, Value.Y);
 	}
+}
+
+void ANGJPlayer::DoDash()
+{
+	UE_LOG(LogTemp, Warning, TEXT("Dash"));
+}
+
+void ANGJPlayer::DoAttack()
+{
+	UE_LOG(LogTemp, Warning, TEXT("Attack"));
+}
+
+void ANGJPlayer::DoSkill1()
+{
+	UE_LOG(LogTemp, Warning, TEXT("Skill1"));
 }

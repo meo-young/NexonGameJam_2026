@@ -22,6 +22,9 @@ public:
 	
 protected:
 	void DoMove(const FInputActionValue& InputActionValue);
+	void DoDash();
+	void DoAttack();
+	void DoSkill1();
 
 protected:
 	UPROPERTY(VisibleAnywhere)
@@ -38,7 +41,7 @@ protected:
 	TObjectPtr<UInputAction> MoveAction;
 	
 	UPROPERTY(EditDefaultsOnly, Category = "변수|입력")
-	TObjectPtr<UInputAction> NormalAttackAction;
+	TObjectPtr<UInputAction> AttackAction;
 
 	UPROPERTY(EditDefaultsOnly, Category = "변수|입력")
 	TObjectPtr<UInputAction> DashAction;
