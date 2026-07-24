@@ -13,16 +13,15 @@ public class NexonGameJam : ModuleRules
 			"Core", 
 			"CoreUObject", 
 			"Engine", 
+			"SlateCore",
 			"InputCore", 
 			"EnhancedInput",
 			"Paper2D",
 			"PaperZD",
-			"NavigationSystem",
-			"AIModule",
 			"UMG",
-			"GameplayAbilities",
-			"GameplayTags",
-			"GameplayTasks"
+			"HTTP",
+			"Json",
+			"DeveloperSettings"
 		});
 		
 		PublicIncludePaths.AddRange(new string[] { "NexonGameJam" });
