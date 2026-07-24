@@ -10,7 +10,7 @@
 
 namespace
 {
-	bool IsHangulJamo(const TCHAR Character)
+	bool IsChatBubbleHangulJamo(const TCHAR Character)
 	{
 		const uint32 CodePoint = static_cast<uint32>(Character);
 		return (CodePoint >= 0x1100 && CodePoint <= 0x11FF)
@@ -26,7 +26,7 @@ namespace
 
 		for (const TCHAR Character : Line)
 		{
-			bContainsJamo |= IsHangulJamo(Character);
+			bContainsJamo |= IsChatBubbleHangulJamo(Character);
 
 			if (FChar::IsWhitespace(Character))
 			{

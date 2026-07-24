@@ -64,7 +64,7 @@ namespace
 		return EHangulJamoType::None;
 	}
 
-	bool IsHangulJamo(const TCHAR Character)
+	bool IsInputHangulJamo(const TCHAR Character)
 	{
 		return GetHangulJamoType(Character) != EHangulJamoType::None;
 	}
@@ -84,7 +84,7 @@ namespace
 
 		if (FChar::IsWhitespace(Character)
 			|| FChar::IsAlnum(Character)
-			|| IsHangulJamo(Character)
+			|| IsInputHangulJamo(Character)
 			|| IsHangulSyllable(Character))
 		{
 			return false;
