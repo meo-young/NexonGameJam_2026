@@ -1,0 +1,34 @@
+[
+  {
+    "Name": "Stage_01",
+    "StageIndex": 0,
+    "Messages": [
+      {
+        "Speaker": "Player",
+        "Text": "여기가 첫 번째 스테이지인가?"
+      },
+      {
+        "Speaker": "AI",
+        "Text": "응"
+      },
+      {
+        "Speaker": "Player",
+        "Text": "그럼 시작해 보자."
+      }
+    ]
+  },
+  {
+    "Name": "Stage_02",
+    "StageIndex": 1,
+    "Messages": [
+      {
+        "Speaker": "AI",
+        "Text": "조심해"
+      },
+      {
+        "Speaker": "Player",
+        "Text": "이번에는 AI 대화가 먼저 출력되는구나."
+      }
+    ]
+  }
+]
