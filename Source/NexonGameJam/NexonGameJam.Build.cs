@@ -15,6 +15,7 @@ public class NexonGameJam : ModuleRules
 			"Engine", 
 			"InputCore", 
 			"EnhancedInput",
+			"Paper2D",
 			"PaperZD",
 			"NavigationSystem",
 			"AIModule",
