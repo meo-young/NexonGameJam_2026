@@ -1,4 +1,7 @@
 #include "NGJPlayer.h"
+#include "AbilitySystem/NGJAbilitySystemComponent.h"
+#include "AbilitySystem/Ability/NGJGameplayAbility_Dash.h"
+#include "NGJGameplayTags.h"
 #include "InputActionValue.h"
 #include "InputAction.h"
 #include "Camera/CameraComponent.h"
@@ -11,6 +14,10 @@
 
 ANGJPlayer::ANGJPlayer()
 {
+	{
+		AbilitySystemComponent = CreateDefaultSubobject<UNGJAbilitySystemComponent>(TEXT("AbilitySystemComponent"));
+	}
+	
 	{
 		GetCharacterMovement()->bUseFlatBaseForFloorChecks = true;
 	}
@@ -53,6 +60,18 @@ void ANGJPlayer::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent
 void ANGJPlayer::BeginPlay()
 {
 	Super::BeginPlay();
+
+	AbilitySystemComponent->InitAbilityActorInfo(this, this);
+
+	for (auto Ability : DefaultAbilities)
+	{
+		AbilitySystemComponent->GiveAbility(FGameplayAbilitySpec(Ability));
+	}
+}
+
+UAbilitySystemComponent* ANGJPlayer::GetAbilitySystemComponent() const
+{
+	return AbilitySystemComponent;
 }
 
 void ANGJPlayer::DoMove(const FInputActionValue& InputActionValue)
@@ -77,7 +96,9 @@ void ANGJPlayer::DoMove(const FInputActionValue& InputActionValue)
 
 void ANGJPlayer::DoDash()
 {
-	UE_LOG(LogTemp, Warning, TEXT("Dash"));
+	FGameplayTagContainer AbilityTags;
+	AbilityTags.AddTag(NGJGameplayTags::Ability_Type_Action_Dash);
+	AbilitySystemComponent->TryActivateAbilitiesByTag(AbilityTags);
 }
 
 void ANGJPlayer::DoAttack()
