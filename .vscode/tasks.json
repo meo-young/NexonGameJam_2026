@@ -1,0 +1,27 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Unreal: Build NexonGameJam Editor",
+      "type": "shell",
+      "command": "C:\\Program Files\\Epic Games\\UE_5.7\\Engine\\Build\\BatchFiles\\Build.bat",
+      "args": [
+        "NexonGameJamEditor",
+        "Win64",
+        "Development",
+        "${workspaceFolder}\\NexonGameJam.uproject",
+        "-waitmutex"
+      ],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": "$msCompile",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      }
+    }
+  ]
+}
