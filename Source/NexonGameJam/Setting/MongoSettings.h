@@ -51,4 +51,8 @@ public:
 	/** 숫자 데이터를 저장할 MongoDB 컬렉션 이름입니다. */
 	UPROPERTY(Config, EditAnywhere, Category = "MongoDB")
 	FString CollectionName = TEXT("numbers");
+
+	/** 플레이어 이름과 점수를 저장할 MongoDB 랭킹 컬렉션 이름입니다. */
+	UPROPERTY(Config, EditAnywhere, Category = "MongoDB")
+	FString RankCollectionName = TEXT("rankings");
 };

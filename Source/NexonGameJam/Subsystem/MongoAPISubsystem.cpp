@@ -9,6 +9,7 @@ THIRD_PARTY_INCLUDES_START
 #include <bsoncxx/types.hpp>
 #include <mongocxx/client.hpp>
 #include <mongocxx/instance.hpp>
+#include <mongocxx/options/find.hpp>
 #include <mongocxx/uri.hpp>
 THIRD_PARTY_INCLUDES_END
 
@@ -54,7 +55,8 @@ namespace
 		FString& OutConnectionUri,
 		FString& OutDatabaseName,
 		FString& OutCollectionName,
-		FString& OutErrorMessage
+		FString& OutErrorMessage,
+		const bool bUseRankCollection = false
 	)
 	{
 		const UMongoSettings* Settings = GetDefault<UMongoSettings>();
@@ -63,7 +65,11 @@ namespace
 		FString ClusterAddress = Settings->ClusterAddress;
 
 		OutDatabaseName = Settings->DatabaseName.TrimStartAndEnd();
-		OutCollectionName = Settings->CollectionName.TrimStartAndEnd();
+		OutCollectionName = (
+			bUseRankCollection
+				? Settings->RankCollectionName
+				: Settings->CollectionName
+		).TrimStartAndEnd();
 
 		if (Username.IsEmpty() || Password.IsEmpty())
 		{
@@ -94,6 +100,49 @@ namespace
 			*ClusterAddress
 		);
 
+		return true;
+	}
+
+	bool TryReadInt32(const bsoncxx::document::element& Element, int32& OutValue)
+	{
+		if (!Element)
+		{
+			return false;
+		}
+
+		switch (Element.type())
+		{
+		case bsoncxx::type::k_int32:
+			OutValue = Element.get_int32().value;
+			return true;
+
+		case bsoncxx::type::k_int64:
+			OutValue = static_cast<int32>(FMath::Clamp<int64>(
+				Element.get_int64().value,
+				MIN_int32,
+				MAX_int32
+			));
+			return true;
+
+		case bsoncxx::type::k_double:
+			OutValue = FMath::RoundToInt(Element.get_double().value);
+			return true;
+
+		default:
+			return false;
+		}
+	}
+
+	bool TryReadString(const bsoncxx::document::element& Element, FString& OutValue)
+	{
+		if (!Element || Element.type() != bsoncxx::type::k_string)
+		{
+			return false;
+		}
+
+		const bsoncxx::stdx::string_view Utf8View = Element.get_string().value;
+		const std::string Utf8Value(Utf8View.data(), Utf8View.size());
+		OutValue = UTF8_TO_TCHAR(Utf8Value.c_str());
 		return true;
 	}
 }
@@ -278,6 +327,147 @@ void UMongoAPISubsystem::LoadAllData()
 					if (bLoaded)
 					{
 						WeakThis->OnDataLoaded.Broadcast(Numbers);
+						return;
+					}
+
+					WeakThis->OnRequestFailed.Broadcast(0, ErrorMessage);
+				}
+			);
+		}
+	);
+}
+
+void UMongoAPISubsystem::LoadRankData(
+	const FString& CurrentPlayerName,
+	const int32 CurrentPlayerScore,
+	const int32 MaxRankCount
+)
+{
+	FString ConnectionUri;
+	FString DatabaseName;
+	FString CollectionName;
+	FString SettingsError;
+
+	if (!TryBuildConnectionSettings(
+		ConnectionUri,
+		DatabaseName,
+		CollectionName,
+		SettingsError,
+		true
+	))
+	{
+		OnRequestFailed.Broadcast(0, SettingsError);
+		return;
+	}
+
+	const int32 SafeMaxRankCount = FMath::Clamp(MaxRankCount, 1, 100);
+	const FString SafePlayerName = CurrentPlayerName.TrimStartAndEnd().IsEmpty()
+		? TEXT("플레이어")
+		: CurrentPlayerName.TrimStartAndEnd();
+	const TWeakObjectPtr<UMongoAPISubsystem> WeakThis(this);
+
+	Async(
+		EAsyncExecution::ThreadPool,
+		[
+			WeakThis,
+			ConnectionUri,
+			DatabaseName,
+			CollectionName,
+			SafePlayerName,
+			CurrentPlayerScore,
+			SafeMaxRankCount
+		]()
+		{
+			bool bLoaded = false;
+			TArray<FNGJRankData> Rankings;
+			FNGJRankData PlayerRank;
+			FString ErrorMessage;
+
+			PlayerRank.PlayerName = SafePlayerName;
+			PlayerRank.Score = CurrentPlayerScore;
+
+			try
+			{
+				GetMongoDriverInstance();
+
+				const std::string ConnectionUriUtf8 = TCHAR_TO_UTF8(*ConnectionUri);
+				const std::string DatabaseNameUtf8 = TCHAR_TO_UTF8(*DatabaseName);
+				const std::string CollectionNameUtf8 = TCHAR_TO_UTF8(*CollectionName);
+
+				mongocxx::client Client{mongocxx::uri{ConnectionUriUtf8}};
+				mongocxx::collection Collection =
+					Client[DatabaseNameUtf8][CollectionNameUtf8];
+
+				mongocxx::options::find FindOptions;
+				FindOptions.sort(
+					bsoncxx::builder::basic::make_document(
+						bsoncxx::builder::basic::kvp("score", -1)
+					)
+				);
+				FindOptions.limit(SafeMaxRankCount);
+
+				const auto EmptyFilter = bsoncxx::builder::basic::make_document();
+				mongocxx::cursor Cursor = Collection.find(EmptyFilter.view(), FindOptions);
+
+				int32 DisplayRank = 1;
+				for (const bsoncxx::document::view Document : Cursor)
+				{
+					FString PlayerName;
+					int32 Score = 0;
+
+					if (!TryReadString(Document["playerName"], PlayerName)
+						|| !TryReadInt32(Document["score"], Score))
+					{
+						continue;
+					}
+
+					FNGJRankData& RankData = Rankings.AddDefaulted_GetRef();
+					RankData.Rank = DisplayRank++;
+					RankData.PlayerName = MoveTemp(PlayerName);
+					RankData.Score = Score;
+				}
+
+				const auto HigherScoreFilter = bsoncxx::builder::basic::make_document(
+					bsoncxx::builder::basic::kvp(
+						"score",
+						bsoncxx::builder::basic::make_document(
+							bsoncxx::builder::basic::kvp("$gt", CurrentPlayerScore)
+						)
+					)
+				);
+				const int64 HigherScoreCount =
+					Collection.count_documents(HigherScoreFilter.view());
+				PlayerRank.Rank = static_cast<int32>(FMath::Clamp<int64>(
+					HigherScoreCount + 1,
+					1,
+					MAX_int32
+				));
+
+				bLoaded = true;
+			}
+			catch (const std::exception& Exception)
+			{
+				ErrorMessage = UTF8_TO_TCHAR(Exception.what());
+			}
+
+			AsyncTask(
+				ENamedThreads::GameThread,
+				[
+					WeakThis,
+					bLoaded,
+					Rankings = MoveTemp(Rankings),
+					PlayerRank = MoveTemp(PlayerRank),
+					ErrorMessage
+				]() mutable
+				{
+					if (!WeakThis.IsValid())
+					{
+						return;
+					}
+
+					if (bLoaded)
+					{
+						WeakThis->OnRankDataLoaded.Broadcast(Rankings, PlayerRank);
 						return;
 					}
 

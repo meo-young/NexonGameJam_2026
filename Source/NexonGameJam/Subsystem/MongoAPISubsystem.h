@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Data/Rank/NGJRankData.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "MongoAPISubsystem.generated.h"
 
@@ -14,6 +15,13 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(
 	FNGJMongoDataLoaded,
 	const TArray<int32>&, Numbers
+);
+
+/** MongoDB에서 조회한 상위 랭킹과 현재 플레이어의 랭킹을 전달하는 델리게이트입니다. */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
+	FNGJMongoRankDataLoaded,
+	const TArray<FNGJRankData>&, Rankings,
+	FNGJRankData, PlayerRank
 );
 
 /** 숫자 저장 요청이 실패했을 때 상태 코드와 오류 내용을 전달하는 델리게이트입니다. */
@@ -48,6 +56,10 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Mongo API")
 	FNGJMongoDataLoaded OnDataLoaded;
 
+	/** 상위 랭킹과 현재 플레이어의 등수 계산이 완료되었을 때 호출됩니다. */
+	UPROPERTY(BlueprintAssignable, Category = "Mongo API")
+	FNGJMongoRankDataLoaded OnRankDataLoaded;
+
 	/** 숫자 저장 요청이 실패했을 때 호출되는 이벤트입니다. */
 	UPROPERTY(BlueprintAssignable, Category = "Mongo API")
 	FNGJMongoRequestFailed OnRequestFailed;
@@ -70,4 +82,15 @@ public:
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Mongo API")
 	void LoadAllData();
+
+	/**
+	 * 점수가 높은 순서대로 최대 MaxRankCount개의 랭킹을 조회합니다.
+	 * 현재 플레이어의 등수는 자신보다 높은 점수의 문서 수를 기준으로 계산합니다.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Mongo API")
+	void LoadRankData(
+		const FString& CurrentPlayerName,
+		int32 CurrentPlayerScore,
+		int32 MaxRankCount = 10
+	);
 };
