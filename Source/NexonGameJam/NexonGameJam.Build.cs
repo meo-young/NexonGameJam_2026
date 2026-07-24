@@ -14,6 +14,7 @@ public class NexonGameJam : ModuleRules
 			"Core", 
 			"CoreUObject", 
 			"Engine", 
+			"Slate",
 			"SlateCore",
 			"InputCore", 
 			"EnhancedInput",
