@@ -4,7 +4,10 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Engine/DataTable.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
+#include "Subsystem/NGJLevelTransitionSubsystem.h"
 #include "Subsystem/StageSubsystem.h"
 #include "UI/StageSelect/NGJStageEntryWidget.h"
 
@@ -31,6 +34,24 @@ void UNGJStageSelectWidget::NativeOnInitialized()
 void UNGJStageSelectWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+
+	APlayerController* PlayerController = GetOwningPlayer();
+	if (!PlayerController && GetWorld())
+	{
+		PlayerController = GetWorld()->GetFirstPlayerController();
+	}
+
+	if (PlayerController)
+	{
+		FInputModeUIOnly InputMode;
+		InputMode.SetWidgetToFocus(TakeWidget());
+		InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+		PlayerController->SetInputMode(InputMode);
+		PlayerController->SetShowMouseCursor(true);
+		PlayerController->DefaultMouseCursor = EMouseCursor::Default;
+		PlayerController->CurrentMouseCursor = EMouseCursor::Default;
+	}
+
 	SelectCategory(DefaultCategory);
 }
 
@@ -165,8 +186,6 @@ void UNGJStageSelectWidget::HandleStageEntrySelected(const int32 StageIndex)
 		return;
 	}
 
-	UStageSubsystem::Get(this).SetCurrentStageIndex(StageIndex);
-
 	if (StageData->StageLevel.IsNull())
 	{
 		UE_LOG(
@@ -178,7 +197,18 @@ void UNGJStageSelectWidget::HandleStageEntrySelected(const int32 StageIndex)
 		return;
 	}
 
-	UGameplayStatics::OpenLevelBySoftObjectPtr(this, StageData->StageLevel);
+	UNGJLevelTransitionSubsystem& TransitionSubsystem =
+		UNGJLevelTransitionSubsystem::Get(this);
+	if (!TransitionSubsystem.TransitionToLevel(
+		StageData->StageLevel,
+		StageFadeOutDuration,
+		StageFadeInDuration
+	))
+	{
+		return;
+	}
+
+	UStageSubsystem::Get(this).SetCurrentStageIndex(StageIndex);
 }
 
 const FNGJStageSelectData* UNGJStageSelectWidget::FindStageDataByIndex(const int32 StageIndex) const

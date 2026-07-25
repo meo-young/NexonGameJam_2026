@@ -191,6 +191,22 @@ public:
     /** 현재 SFX 볼륨 값을 반환하는 함수입니다. */
     UFUNCTION(BlueprintPure, Category = "Sound|Volume")
     float GetSFXVolume() const { return SFXVolume; }
+
+    /** BGM 재생 활성화 여부를 설정합니다. 비활성화하면 BGM 볼륨이 0이 됩니다. */
+    UFUNCTION(BlueprintCallable, Category = "Sound|Volume")
+    void SetBGMEnabled(bool bEnabled);
+
+    /** 효과음 재생 활성화 여부를 설정합니다. 비활성화하면 SFX 볼륨이 0이 됩니다. */
+    UFUNCTION(BlueprintCallable, Category = "Sound|Volume")
+    void SetSFXEnabled(bool bEnabled);
+
+    /** 현재 BGM이 활성화되어 있는지 반환합니다. */
+    UFUNCTION(BlueprintPure, Category = "Sound|Volume")
+    bool IsBGMEnabled() const { return BGMVolume > KINDA_SMALL_NUMBER; }
+
+    /** 현재 효과음이 활성화되어 있는지 반환합니다. */
+    UFUNCTION(BlueprintPure, Category = "Sound|Volume")
+    bool IsSFXEnabled() const { return SFXVolume > KINDA_SMALL_NUMBER; }
     
     
 // ─────────────────────────────────────────────────────────────
@@ -343,4 +359,10 @@ private:
 
     /** SFX 볼륨 값입니다. */
     float SFXVolume = 1.0f;
+
+    /** BGM을 다시 켰을 때 복원할 마지막 유효 볼륨입니다. */
+    float BGMVolumeBeforeMute = 1.0f;
+
+    /** 효과음을 다시 켰을 때 복원할 마지막 유효 볼륨입니다. */
+    float SFXVolumeBeforeMute = 1.0f;
 };

@@ -10,7 +10,9 @@ THIRD_PARTY_INCLUDES_START
 #include <mongocxx/client.hpp>
 #include <mongocxx/instance.hpp>
 #include <mongocxx/options/find.hpp>
+#include <mongocxx/options/update.hpp>
 #include <mongocxx/uri.hpp>
+#include <stdexcept>
 THIRD_PARTY_INCLUDES_END
 
 namespace
@@ -340,7 +342,41 @@ void UMongoAPISubsystem::LoadAllData()
 void UMongoAPISubsystem::LoadRankData(
 	const FString& CurrentPlayerName,
 	const int32 CurrentPlayerScore,
-	const int32 MaxRankCount
+	const int32 MaxRankCount,
+	const int32 StageIndex
+)
+{
+	RequestRankData(
+		CurrentPlayerName,
+		CurrentPlayerScore,
+		MaxRankCount,
+		StageIndex,
+		false
+	);
+}
+
+void UMongoAPISubsystem::SubmitRankData(
+	const FString& CurrentPlayerName,
+	const int32 CurrentPlayerScore,
+	const int32 MaxRankCount,
+	const int32 StageIndex
+)
+{
+	RequestRankData(
+		CurrentPlayerName,
+		CurrentPlayerScore,
+		MaxRankCount,
+		StageIndex,
+		true
+	);
+}
+
+void UMongoAPISubsystem::RequestRankData(
+	const FString& CurrentPlayerName,
+	const int32 CurrentPlayerScore,
+	const int32 MaxRankCount,
+	const int32 StageIndex,
+	const bool bSaveCurrentPlayer
 )
 {
 	FString ConnectionUri;
@@ -361,6 +397,7 @@ void UMongoAPISubsystem::LoadRankData(
 	}
 
 	const int32 SafeMaxRankCount = FMath::Clamp(MaxRankCount, 1, 100);
+	const int32 SafeStageIndex = FMath::Max(0, StageIndex);
 	const FString SafePlayerName = CurrentPlayerName.TrimStartAndEnd().IsEmpty()
 		? TEXT("플레이어")
 		: CurrentPlayerName.TrimStartAndEnd();
@@ -375,7 +412,9 @@ void UMongoAPISubsystem::LoadRankData(
 			CollectionName,
 			SafePlayerName,
 			CurrentPlayerScore,
-			SafeMaxRankCount
+			SafeMaxRankCount,
+			SafeStageIndex,
+			bSaveCurrentPlayer
 		]()
 		{
 			bool bLoaded = false;
@@ -385,6 +424,7 @@ void UMongoAPISubsystem::LoadRankData(
 
 			PlayerRank.PlayerName = SafePlayerName;
 			PlayerRank.Score = CurrentPlayerScore;
+			PlayerRank.StageIndex = SafeStageIndex;
 
 			try
 			{
@@ -398,16 +438,80 @@ void UMongoAPISubsystem::LoadRankData(
 				mongocxx::collection Collection =
 					Client[DatabaseNameUtf8][CollectionNameUtf8];
 
+				int32 EffectivePlayerScore = CurrentPlayerScore;
+				if (bSaveCurrentPlayer)
+				{
+					const std::string PlayerNameUtf8 =
+						TCHAR_TO_UTF8(*SafePlayerName);
+					const auto PlayerFilter =
+						bsoncxx::builder::basic::make_document(
+							bsoncxx::builder::basic::kvp(
+								"playerName",
+								PlayerNameUtf8
+							),
+							bsoncxx::builder::basic::kvp(
+								"stageIndex",
+								SafeStageIndex
+							)
+						);
+					const auto BestScoreUpdate =
+						bsoncxx::builder::basic::make_document(
+							bsoncxx::builder::basic::kvp(
+								"$min",
+								bsoncxx::builder::basic::make_document(
+									bsoncxx::builder::basic::kvp(
+										"score",
+										CurrentPlayerScore
+									)
+								)
+							)
+						);
+					mongocxx::options::update UpdateOptions;
+					UpdateOptions.upsert(true);
+
+					const auto UpdateResult = Collection.update_one(
+						PlayerFilter.view(),
+						BestScoreUpdate.view(),
+						UpdateOptions
+					);
+					if (!UpdateResult)
+					{
+						throw std::runtime_error(
+							"MongoDB rank save returned no result."
+						);
+					}
+
+					const auto SavedPlayerDocument =
+						Collection.find_one(PlayerFilter.view());
+					if (SavedPlayerDocument)
+					{
+						TryReadInt32(
+							SavedPlayerDocument->view()["score"],
+							EffectivePlayerScore
+						);
+					}
+				}
+
+				PlayerRank.Score = EffectivePlayerScore;
+
 				mongocxx::options::find FindOptions;
 				FindOptions.sort(
 					bsoncxx::builder::basic::make_document(
-						bsoncxx::builder::basic::kvp("score", -1)
+						bsoncxx::builder::basic::kvp("score", 1)
 					)
 				);
 				FindOptions.limit(SafeMaxRankCount);
 
-				const auto EmptyFilter = bsoncxx::builder::basic::make_document();
-				mongocxx::cursor Cursor = Collection.find(EmptyFilter.view(), FindOptions);
+				const auto StageFilter = bsoncxx::builder::basic::make_document(
+					bsoncxx::builder::basic::kvp(
+						"stageIndex",
+						SafeStageIndex
+					)
+				);
+				mongocxx::cursor Cursor = Collection.find(
+					StageFilter.view(),
+					FindOptions
+				);
 
 				int32 DisplayRank = 1;
 				for (const bsoncxx::document::view Document : Cursor)
@@ -425,20 +529,28 @@ void UMongoAPISubsystem::LoadRankData(
 					RankData.Rank = DisplayRank++;
 					RankData.PlayerName = MoveTemp(PlayerName);
 					RankData.Score = Score;
+					RankData.StageIndex = SafeStageIndex;
 				}
 
-				const auto HigherScoreFilter = bsoncxx::builder::basic::make_document(
+				const auto BetterScoreFilter = bsoncxx::builder::basic::make_document(
+					bsoncxx::builder::basic::kvp(
+						"stageIndex",
+						SafeStageIndex
+					),
 					bsoncxx::builder::basic::kvp(
 						"score",
 						bsoncxx::builder::basic::make_document(
-							bsoncxx::builder::basic::kvp("$gt", CurrentPlayerScore)
+							bsoncxx::builder::basic::kvp(
+								"$lt",
+								EffectivePlayerScore
+							)
 						)
 					)
 				);
-				const int64 HigherScoreCount =
-					Collection.count_documents(HigherScoreFilter.view());
+				const int64 BetterScoreCount =
+					Collection.count_documents(BetterScoreFilter.view());
 				PlayerRank.Rank = static_cast<int32>(FMath::Clamp<int64>(
-					HigherScoreCount + 1,
+					BetterScoreCount + 1,
 					1,
 					MAX_int32
 				));

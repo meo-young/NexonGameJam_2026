@@ -5,8 +5,11 @@
 #include "UI/Chat/NGJChatTypes.h"
 #include "NGJChatBubbleWidget.generated.h"
 
+class UHorizontalBox;
+class UImage;
 class USizeBox;
 class UTextBlock;
+class UTexture2D;
 
 /** 타자 효과가 한 글자 진행될 때 호출되는 델리게이트입니다. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FNGJChatBubbleTypingUpdated);
@@ -19,10 +22,16 @@ class NEXONGAMEJAM_API UNGJChatBubbleWidget : public UNGJUserWidget
 {
 	GENERATED_BODY()
 
+public:
+	UNGJChatBubbleWidget(const FObjectInitializer& ObjectInitializer);
+
 // ─────────────────────────────────────────────────────────────
 // User Widget Function
 // ─────────────────────────────────────────────────────────────
 protected:
+	/** 기존 텍스트 설정을 유지하면서 3분할 말풍선 배경을 구성합니다. */
+	virtual void NativeOnInitialized() override;
+
 	/** 위젯이 제거될 때 실행 중인 타이머를 정리합니다. */
 	virtual void NativeDestruct() override;
 
@@ -67,8 +76,17 @@ protected:
 	void OnMessageConfigured(ENGJChatSpeaker Speaker);
 
 private:
+	/** 좌·중앙·우 텍스처를 이용해 가변 폭 말풍선 배경을 생성합니다. */
+	void BuildBubbleBackground();
+
+	/** 화자에 맞춰 말풍선 꼬리 방향과 텍스트 정렬을 적용합니다. */
+	void ApplySpeakerStyle();
+
 	/** 전체 문장의 실제 글꼴 너비를 측정해 말풍선 너비와 줄바꿈 위치를 설정합니다. */
 	void UpdateBubbleWidth();
+
+	/** 현재까지 타이핑된 텍스트 너비만큼 말풍선 중앙 조각을 늘립니다. */
+	void UpdateBubbleWidthForVisibleText(const FString& VisibleText);
 
 	/** 다음 글자를 출력합니다. */
 	void TypeNextCharacter();
@@ -97,6 +115,22 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "대화|말풍선", meta = (ClampMin = "0.0"))
 	float BubbleHorizontalPadding = 40.0f;
 
+	/** 말풍선 배경의 왼쪽 고정 조각입니다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "대화|말풍선|디자인")
+	TSoftObjectPtr<UTexture2D> BubbleLeftTexture;
+
+	/** 말풍선 폭에 맞춰 가로로 늘어나는 중앙 조각입니다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "대화|말풍선|디자인")
+	TSoftObjectPtr<UTexture2D> BubbleMiddleTexture;
+
+	/** 말풍선 배경의 오른쪽 고정 조각입니다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "대화|말풍선|디자인")
+	TSoftObjectPtr<UTexture2D> BubbleRightTexture;
+
+	/** 3분할 배경 위에 배치되는 텍스트 여백입니다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "대화|말풍선|디자인")
+	FMargin BubbleTextPadding = FMargin(26.0f, 10.0f, 26.0f, 18.0f);
+
 	
 
 // ─────────────────────────────────────────────────────────────
@@ -111,12 +145,31 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<USizeBox> BubbleSizeBox;
 
+	/** 화자에 따라 좌우 반전되는 3분할 배경 컨테이너입니다. */
+	UPROPERTY(Transient)
+	TObjectPtr<UHorizontalBox> BubbleBackground;
+
+	/** 배경의 왼쪽 고정 조각입니다. */
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> BubbleLeftImage;
+
+	/** 배경의 가변 폭 중앙 조각입니다. */
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> BubbleMiddleImage;
+
+	/** 배경의 오른쪽 고정 조각입니다. */
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> BubbleRightImage;
+
 
 	
 // ─────────────────────────────────────────────────────────────
 // Chat Bubble State
 // ─────────────────────────────────────────────────────────────
 private:
+	/** 현재 말풍선의 정렬 방향을 결정하는 화자입니다. */
+	ENGJChatSpeaker CurrentSpeaker = ENGJChatSpeaker::Player;
+
 	/** 현재 출력 중인 전체 문장입니다. */
 	FString FullMessage;
 

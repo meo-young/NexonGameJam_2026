@@ -91,6 +91,28 @@ public:
 	void LoadRankData(
 		const FString& CurrentPlayerName,
 		int32 CurrentPlayerScore,
-		int32 MaxRankCount = 10
+		int32 MaxRankCount = 10,
+		int32 StageIndex = 0
+	);
+
+	/**
+	 * 현재 플레이어의 기록을 닉네임 기준으로 저장한 뒤 전체 랭킹을 조회합니다.
+	 * 같은 닉네임의 기록이 이미 있으면 더 적은 시도 횟수만 유지합니다.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Mongo API")
+	void SubmitRankData(
+		const FString& CurrentPlayerName,
+		int32 CurrentPlayerScore,
+		int32 MaxRankCount = 10,
+		int32 StageIndex = 0
+	);
+
+private:
+	void RequestRankData(
+		const FString& CurrentPlayerName,
+		int32 CurrentPlayerScore,
+		int32 MaxRankCount,
+		int32 StageIndex,
+		bool bSaveCurrentPlayer
 	);
 };

@@ -89,6 +89,14 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "스테이지", meta = (ClampMin = "0.0"))
 	float StageEntrySpacing = 16.0f;
 
+	/** 스테이지 버튼을 누른 뒤 화면이 검정색으로 변하는 시간입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "스테이지|화면 전환", meta = (ClampMin = "0.0"))
+	float StageFadeOutDuration = 0.75f;
+
+	/** 새 스테이지가 열린 뒤 검정 화면이 사라지는 시간입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "스테이지|화면 전환", meta = (ClampMin = "0.0"))
+	float StageFadeInDuration = 0.75f;
+
 	/** 뒤로가기 버튼을 눌렀을 때 이동할 레벨입니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "스테이지")
 	TSoftObjectPtr<UWorld> BackLevel;

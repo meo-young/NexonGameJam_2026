@@ -5,6 +5,8 @@
 #include "Components/ScrollBox.h"
 #include "Components/ScrollBoxSlot.h"
 #include "Subsystem/MongoAPISubsystem.h"
+#include "Subsystem/PlayerProfileSubsystem.h"
+#include "Subsystem/StageSubsystem.h"
 #include "UI/Rank/NGJRankEntry.h"
 
 void UNGJRankWidget::NativeOnInitialized()
@@ -22,6 +24,20 @@ void UNGJRankWidget::NativeOnInitialized()
 void UNGJRankWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+
+	if (CurrentStageIndex < 0)
+	{
+		CurrentStageIndex =
+			UStageSubsystem::Get(this).GetCurrentStageIndex();
+	}
+
+	const UPlayerProfileSubsystem& PlayerProfileSubsystem =
+		UPlayerProfileSubsystem::Get(this);
+	if ((CurrentPlayerName.IsEmpty() || CurrentPlayerName == TEXT("플레이어"))
+		&& PlayerProfileSubsystem.HasPlayerName())
+	{
+		CurrentPlayerName = PlayerProfileSubsystem.GetPlayerName();
+	}
 
 	MongoAPISubsystem = &UMongoAPISubsystem::Get(this);
 	MongoAPISubsystem->OnRankDataLoaded.AddUniqueDynamic(
@@ -89,7 +105,8 @@ void UNGJRankWidget::LoadRankings()
 	MongoAPISubsystem->LoadRankData(
 		CurrentPlayerName,
 		CurrentPlayerScore,
-		MaxRankCount
+		MaxRankCount,
+		CurrentStageIndex
 	);
 }
 
@@ -102,6 +119,16 @@ void UNGJRankWidget::SetCurrentPlayerData(
 		? TEXT("플레이어")
 		: PlayerName.TrimStartAndEnd();
 	CurrentPlayerScore = PlayerScore;
+
+	if (MongoAPISubsystem)
+	{
+		LoadRankings();
+	}
+}
+
+void UNGJRankWidget::SetCurrentStageIndex(const int32 StageIndex)
+{
+	CurrentStageIndex = FMath::Max(0, StageIndex);
 
 	if (MongoAPISubsystem)
 	{

@@ -363,6 +363,10 @@ void USoundSubsystem::SetMasterVolume(float Volume)
 void USoundSubsystem::SetBGMVolume(float Volume)
 {
     BGMVolume = FMath::Clamp(Volume, SoundSubsystemConstants::MinVolume, SoundSubsystemConstants::MaxVolume);
+    if (BGMVolume > SoundSubsystemConstants::SilenceThreshold)
+    {
+        BGMVolumeBeforeMute = BGMVolume;
+    }
     ApplySoundMixModifier();
 }
 
@@ -370,7 +374,31 @@ void USoundSubsystem::SetBGMVolume(float Volume)
 void USoundSubsystem::SetSFXVolume(float Volume)
 {
     SFXVolume = FMath::Clamp(Volume, SoundSubsystemConstants::MinVolume, SoundSubsystemConstants::MaxVolume);
+    if (SFXVolume > SoundSubsystemConstants::SilenceThreshold)
+    {
+        SFXVolumeBeforeMute = SFXVolume;
+    }
     ApplySoundMixModifier();
+}
+
+
+void USoundSubsystem::SetBGMEnabled(const bool bEnabled)
+{
+    SetBGMVolume(
+        bEnabled
+            ? FMath::Max(BGMVolumeBeforeMute, SoundSubsystemConstants::SilenceThreshold)
+            : SoundSubsystemConstants::MinVolume
+    );
+}
+
+
+void USoundSubsystem::SetSFXEnabled(const bool bEnabled)
+{
+    SetSFXVolume(
+        bEnabled
+            ? FMath::Max(SFXVolumeBeforeMute, SoundSubsystemConstants::SilenceThreshold)
+            : SoundSubsystemConstants::MinVolume
+    );
 }
 
 

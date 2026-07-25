@@ -43,6 +43,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "랭킹")
 	void SetCurrentPlayerData(const FString& PlayerName, int32 PlayerScore);
 
+	/** 조회할 스테이지를 변경하고 해당 스테이지 랭킹을 다시 불러옵니다. */
+	UFUNCTION(BlueprintCallable, Category = "랭킹")
+	void SetCurrentStageIndex(int32 StageIndex);
+
 protected:
 	/** MongoDB에서 전달된 상위 랭킹과 현재 플레이어 Entry를 화면에 생성합니다. */
 	UFUNCTION()
@@ -98,6 +102,10 @@ protected:
 	/** 게임을 끝낸 현재 플레이어의 점수입니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "랭킹", meta = (ExposeOnSpawn = "true"))
 	int32 CurrentPlayerScore = 0;
+
+	/** 조회할 스테이지 인덱스입니다. 음수이면 StageSubsystem의 현재 스테이지를 사용합니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "랭킹", meta = (ExposeOnSpawn = "true", ClampMin = "-1"))
+	int32 CurrentStageIndex = INDEX_NONE;
 
 
 // ─────────────────────────────────────────────────────────────

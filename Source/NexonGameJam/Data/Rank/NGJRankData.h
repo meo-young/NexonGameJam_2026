@@ -20,4 +20,8 @@ struct NEXONGAMEJAM_API FNGJRankData
 	/** 플레이어가 게임에서 획득한 점수입니다. */
 	UPROPERTY(BlueprintReadOnly, Category = "랭킹")
 	int32 Score = 0;
+
+	/** 이 기록이 속한 스테이지의 0 기반 인덱스입니다. */
+	UPROPERTY(BlueprintReadOnly, Category = "랭킹")
+	int32 StageIndex = 0;
 };

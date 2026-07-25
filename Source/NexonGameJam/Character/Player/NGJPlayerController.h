@@ -7,6 +7,9 @@
 #include "NGJPlayerController.generated.h"
 
 class UNGJChatWidget;
+class UNGJNameWidget;
+class UNGJRankStatusWidget;
+enum class ENGJRankStatus : uint8;
 class FWeakWidgetPath;
 class FWidgetPath;
 class SWidget;
@@ -21,6 +24,8 @@ class NEXONGAMEJAM_API ANGJPlayerController : public APlayerController
 // Player Controller Function
 // ─────────────────────────────────────────────────────────────
 public:
+	ANGJPlayerController();
+
 	/**
 	 * 게임 시작 시 채팅 위젯을 생성하고 입력 모드를 설정하는 함수입니다.
 	 */
@@ -54,6 +59,25 @@ private:
 
 	/** 애플리케이션 복귀 후 채팅 입력 포커스를 다시 설정합니다. */
 	bool RestoreChatFocus(float DeltaTime);
+
+	/** AI가 정답 단어를 말하면 채팅을 종료하고 승리 랭킹 위젯을 표시합니다. */
+	UFUNCTION()
+	void HandleCorrectAnswerFound(FString AnswerWord, int32 AttemptCount);
+
+	/** 채팅 HP가 모두 소진되면 닉네임 입력 없이 패배 결과 화면을 표시합니다. */
+	UFUNCTION()
+	void HandleChatHPDepleted(int32 AttemptCount);
+
+	/** 닉네임 입력이 완료되면 현재 기록으로 승리 랭킹 위젯을 표시합니다. */
+	UFUNCTION()
+	void HandlePlayerNameConfirmed(FString PlayerName);
+
+	/** 승패 상태와 플레이어 기록으로 랭킹 결과 위젯을 생성합니다. */
+	void ShowRankStatusWidget(
+		const FString& PlayerName,
+		ENGJRankStatus RankStatus,
+		bool bSubmitCurrentPlayerRank = true
+	);
 
 
 // ─────────────────────────────────────────────────────────────
@@ -99,6 +123,22 @@ protected:
 	UPROPERTY(Transient)
 	TObjectPtr<UNGJChatWidget> ChatWidgetInstance;
 
+	/** 정답 후속 대화가 끝난 뒤 생성할 닉네임 입력 위젯 클래스입니다. */
+	UPROPERTY(EditDefaultsOnly, Category = "변수|UI")
+	TSubclassOf<UNGJNameWidget> NameWidgetClass;
+
+	/** 생성되어 Viewport에 추가된 닉네임 입력 위젯 인스턴스입니다. */
+	UPROPERTY(Transient)
+	TObjectPtr<UNGJNameWidget> NameWidgetInstance;
+
+	/** 게임 종료 시 생성할 랭킹 결과 위젯 클래스입니다. */
+	UPROPERTY(EditDefaultsOnly, Category = "변수|UI")
+	TSubclassOf<UNGJRankStatusWidget> RankStatusWidgetClass;
+
+	/** 게임 종료 뒤 Viewport에 추가된 랭킹 결과 위젯입니다. */
+	UPROPERTY(Transient)
+	TObjectPtr<UNGJRankStatusWidget> RankStatusWidgetInstance;
+
 
 // ─────────────────────────────────────────────────────────────
 // Input Focus Option
@@ -121,4 +161,7 @@ private:
 
 	/** 애플리케이션 복귀 후 포커스를 지연 복구하는 티커 핸들입니다. */
 	FTSTicker::FDelegateHandle FocusRestoreTickerHandle;
+
+	/** 닉네임 확정 뒤 RankStatusWidget에 전달할 현재 스테이지 시도 횟수입니다. */
+	int32 PendingAttemptCount = 0;
 };
