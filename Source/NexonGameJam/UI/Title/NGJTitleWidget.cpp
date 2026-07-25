@@ -9,6 +9,8 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "Subsystem/NGJLevelTransitionSubsystem.h"
 #include "UI/Description/NGJDescriptionWidget.h"
+#include "UI/Menu/NGJMainMenuWidget.h"
+#include "UI/Name/NGJNameWidget.h"
 #include "UObject/ConstructorHelpers.h"
 
 UNGJTitleWidget::UNGJTitleWidget(const FObjectInitializer& ObjectInitializer)
@@ -18,6 +20,14 @@ UNGJTitleWidget::UNGJTitleWidget(const FObjectInitializer& ObjectInitializer)
 		FSoftObjectPath(TEXT("/Game/_Nexon/Map/LV_StageSelector.LV_StageSelector"))
 	);
 
+	static ConstructorHelpers::FClassFinder<UNGJNameWidget> NameWidgetFinder(
+		TEXT("/Game/_Nexon/Blueprint/UI/WBP_Name")
+	);
+	if (NameWidgetFinder.Succeeded())
+	{
+		NameWidgetClass = NameWidgetFinder.Class;
+	}
+
 	static ConstructorHelpers::FClassFinder<UNGJDescriptionWidget> DescriptionWidgetFinder(
 		TEXT("/Game/_Nexon/Blueprint/UI/WBP_Description")
 	);
@@ -25,13 +35,21 @@ UNGJTitleWidget::UNGJTitleWidget(const FObjectInitializer& ObjectInitializer)
 	{
 		DescriptionWidgetClass = DescriptionWidgetFinder.Class;
 	}
+
+	static ConstructorHelpers::FClassFinder<UNGJMainMenuWidget> MainMenuWidgetFinder(
+		TEXT("/Game/_Nexon/Blueprint/UI/WBP_MainMenu")
+	);
+	if (MainMenuWidgetFinder.Succeeded())
+	{
+		MainMenuWidgetClass = MainMenuWidgetFinder.Class;
+	}
 }
 
 void UNGJTitleWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 
-	if (!ensure(StartButton && DescriptionButton && ExitButton))
+	if (!ensure(StartButton && DescriptionButton && ExitButton && SettingButton))
 	{
 		return;
 	}
@@ -71,6 +89,10 @@ void UNGJTitleWidget::NativeOnInitialized()
 	ExitButton->OnUnhovered.AddUniqueDynamic(
 		this,
 		&ThisClass::HandleExitButtonUnhovered
+	);
+	SettingButton->OnClicked.AddUniqueDynamic(
+		this,
+		&ThisClass::HandleSettingButtonClicked
 	);
 }
 
@@ -129,11 +151,38 @@ void UNGJTitleWidget::NativeDestruct()
 			&ThisClass::HandleExitButtonUnhovered
 		);
 	}
+	if (SettingButton)
+	{
+		SettingButton->OnClicked.RemoveDynamic(
+			this,
+			&ThisClass::HandleSettingButtonClicked
+		);
+	}
 
 	if (DescriptionWidgetInstance)
 	{
 		DescriptionWidgetInstance->RemoveFromParent();
 		DescriptionWidgetInstance = nullptr;
+	}
+
+	if (MainMenuWidgetInstance)
+	{
+		MainMenuWidgetInstance->OnSettingsConfirmed.RemoveDynamic(
+			this,
+			&ThisClass::HandleSettingsConfirmed
+		);
+		MainMenuWidgetInstance->RemoveFromParent();
+		MainMenuWidgetInstance = nullptr;
+	}
+
+	if (NameWidgetInstance)
+	{
+		NameWidgetInstance->OnPlayerNameConfirmed.RemoveDynamic(
+			this,
+			&ThisClass::HandlePlayerNameConfirmed
+		);
+		NameWidgetInstance->RemoveFromParent();
+		NameWidgetInstance = nullptr;
 	}
 
 	Super::NativeDestruct();
@@ -150,19 +199,80 @@ FReply UNGJTitleWidget::NativeOnMouseButtonDown(
 
 void UNGJTitleWidget::HandleStartButtonClicked()
 {
+	if (NameWidgetInstance && NameWidgetInstance->IsInViewport())
+	{
+		return;
+	}
+
 	if (StageSelectLevel.IsNull())
 	{
 		UE_LOG(LogTemp, Error, TEXT("스테이지 선택 레벨이 설정되지 않았습니다."));
 		return;
 	}
 
-	if (UNGJLevelTransitionSubsystem::Get(this).TransitionToLevel(
+	if (!ensureMsgf(
+		NameWidgetClass,
+		TEXT("TitleWidget NameWidgetClass is not configured.")
+	))
+	{
+		return;
+	}
+
+	NameWidgetInstance = CreateWidget<UNGJNameWidget>(
+		GetOwningPlayer(),
+		NameWidgetClass
+	);
+	if (!ensure(NameWidgetInstance))
+	{
+		return;
+	}
+
+	NameWidgetInstance->OnPlayerNameConfirmed.AddUniqueDynamic(
+		this,
+		&ThisClass::HandlePlayerNameConfirmed
+	);
+	NameWidgetInstance->AddToViewport(100);
+	SetMenuButtonsEnabled(false);
+	ResetButtonVisualStates();
+
+	if (APlayerController* PlayerController = GetOwningPlayer())
+	{
+		FInputModeUIOnly InputMode;
+		InputMode.SetWidgetToFocus(NameWidgetInstance->TakeWidget());
+		InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+		PlayerController->SetInputMode(InputMode);
+		PlayerController->SetShowMouseCursor(true);
+	}
+
+	NameWidgetInstance->FocusNameInput();
+}
+
+void UNGJTitleWidget::HandlePlayerNameConfirmed(FString PlayerName)
+{
+	if (NameWidgetInstance)
+	{
+		NameWidgetInstance->OnPlayerNameConfirmed.RemoveDynamic(
+			this,
+			&ThisClass::HandlePlayerNameConfirmed
+		);
+		NameWidgetInstance = nullptr;
+	}
+
+	if (StageSelectLevel.IsNull())
+	{
+		SetMenuButtonsEnabled(true);
+		ApplyTitleInputMode();
+		return;
+	}
+
+	if (!UNGJLevelTransitionSubsystem::Get(this).TransitionToLevel(
 		StageSelectLevel,
 		TransitionFadeOutDuration,
 		TransitionFadeInDuration
 	))
 	{
-		SetMenuButtonsEnabled(false);
+		SetMenuButtonsEnabled(true);
+		ApplyTitleInputMode();
 	}
 }
 
@@ -192,6 +302,60 @@ void UNGJTitleWidget::HandleDescriptionButtonClicked()
 
 	ResetButtonVisualStates();
 	DescriptionWidgetInstance->AddToViewport(100);
+}
+
+void UNGJTitleWidget::HandleSettingButtonClicked()
+{
+	if (MainMenuWidgetInstance && MainMenuWidgetInstance->IsInViewport())
+	{
+		return;
+	}
+
+	if (!ensureMsgf(
+		MainMenuWidgetClass,
+		TEXT("TitleWidget의 MainMenuWidgetClass가 설정되지 않았습니다.")
+	))
+	{
+		return;
+	}
+
+	MainMenuWidgetInstance = CreateWidget<UNGJMainMenuWidget>(
+		GetOwningPlayer(),
+		MainMenuWidgetClass
+	);
+	if (!ensure(MainMenuWidgetInstance))
+	{
+		return;
+	}
+
+	MainMenuWidgetInstance->OnSettingsConfirmed.AddUniqueDynamic(
+		this,
+		&ThisClass::HandleSettingsConfirmed
+	);
+	MainMenuWidgetInstance->AddToViewport(100);
+
+	if (APlayerController* PlayerController = GetOwningPlayer())
+	{
+		FInputModeUIOnly InputMode;
+		InputMode.SetWidgetToFocus(MainMenuWidgetInstance->TakeWidget());
+		InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+		PlayerController->SetInputMode(InputMode);
+		PlayerController->SetShowMouseCursor(true);
+	}
+}
+
+void UNGJTitleWidget::HandleSettingsConfirmed()
+{
+	if (MainMenuWidgetInstance)
+	{
+		MainMenuWidgetInstance->OnSettingsConfirmed.RemoveDynamic(
+			this,
+			&ThisClass::HandleSettingsConfirmed
+		);
+		MainMenuWidgetInstance = nullptr;
+	}
+
+	ApplyTitleInputMode();
 }
 
 void UNGJTitleWidget::HandleExitButtonClicked()
@@ -249,6 +413,10 @@ void UNGJTitleWidget::SetMenuButtonsEnabled(const bool bEnabled)
 	if (ExitButton)
 	{
 		ExitButton->SetIsEnabled(bEnabled);
+	}
+	if (SettingButton)
+	{
+		SettingButton->SetIsEnabled(bEnabled);
 	}
 }
 

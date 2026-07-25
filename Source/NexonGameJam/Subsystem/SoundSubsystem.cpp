@@ -6,6 +6,7 @@
 #include "Engine/World.h"
 #include "TimerManager.h"
 #include "Kismet/GameplayStatics.h"
+#include "UObject/ConstructorHelpers.h"
 
 DEFINE_LOG_CATEGORY(ALogSoundSubsystem);
 
@@ -25,6 +26,27 @@ namespace SoundSubsystemConstants
 }
 
 
+USoundSubsystem::USoundSubsystem()
+{
+    static ConstructorHelpers::FObjectFinder<USoundMix> MasterSoundMixFinder(
+        TEXT("/Game/_Nexon/Sound/SCM_Master.SCM_Master")
+    );
+    static ConstructorHelpers::FObjectFinder<USoundClass> MasterSoundClassFinder(
+        TEXT("/Game/_Nexon/Sound/SC_Master.SC_Master")
+    );
+    static ConstructorHelpers::FObjectFinder<USoundClass> BGMSoundClassFinder(
+        TEXT("/Game/_Nexon/Sound/SC_BGM.SC_BGM")
+    );
+    static ConstructorHelpers::FObjectFinder<USoundClass> SFXSoundClassFinder(
+        TEXT("/Game/_Nexon/Sound/SC_SFX.SC_SFX")
+    );
+
+    MasterSoundMix = MasterSoundMixFinder.Object;
+    MasterSoundClass = MasterSoundClassFinder.Object;
+    BGMSoundClass = BGMSoundClassFinder.Object;
+    SFXSoundClass = SFXSoundClassFinder.Object;
+}
+
 void USoundSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
     Super::Initialize(Collection);
@@ -40,6 +62,7 @@ void USoundSubsystem::Initialize(FSubsystemCollectionBase& Collection)
     if (IsValid(MasterSoundMix))
     {
         UGameplayStatics::PushSoundMixModifier(this, MasterSoundMix);
+        ApplySoundMixModifier();
         UE_LOG(ALogSoundSubsystem, Warning, TEXT("[%hs] : MasterSoundMix를 설정했습니다"), __FUNCTION__);
     }
     
@@ -141,6 +164,7 @@ void USoundSubsystem::PlayBGM(USoundBase* NewBGM)
         NextComp->bAllowSpatialization = false;
         NextComp->SetSound(NewBGM);
         NextComp->SetVolumeMultiplier(1.0f);
+        NextComp->SetPitchMultiplier(BGMPitchMultiplier);
         NextComp->Play();
         CurrentBGMIndex = BGMPool.IndexOfByKey(NextComp);
         
@@ -174,6 +198,7 @@ void USoundSubsystem::PlayBGMWithFade(USoundBase* NewBGM, float FadeInDuration)
 
     NextComp->SetSound(NewBGM);
     NextComp->SetVolumeMultiplier(SoundSubsystemConstants::MinVolume);
+    NextComp->SetPitchMultiplier(BGMPitchMultiplier);
     NextComp->Play();
     UE_LOG(ALogSoundSubsystem, Warning, TEXT("[%hs] : [%s]를 재생합니다."), __FUNCTION__, *NewBGM->GetName());
 
@@ -263,6 +288,7 @@ void USoundSubsystem::CrossFadeBGM(USoundBase* NewBGM, float CrossFadeDuration)
     // 새로운 BGM을 볼륨 0에서 시작합니다.
     NextComp->SetSound(NewBGM);
     NextComp->SetVolumeMultiplier(SoundSubsystemConstants::MinVolume);
+    NextComp->SetPitchMultiplier(BGMPitchMultiplier);
     NextComp->Play();
     
     UE_LOG(ALogSoundSubsystem, Warning, TEXT("[%hs] : [%s]를 재생합니다."), __FUNCTION__, *NewBGM->GetName());
@@ -301,6 +327,7 @@ UAudioComponent* USoundSubsystem::PlaySFX(USoundBase* SFXSound)
 
     // 2D 사운드로 재생합니다.
     SFXComp->bAllowSpatialization = false;
+	SFXComp->bIsUISound = true;
     SFXComp->SetSound(SFXSound);
     SFXComp->SetVolumeMultiplier(1.0f);
     SFXComp->Play();
@@ -326,6 +353,7 @@ UAudioComponent* USoundSubsystem::PlaySFXAtLocation(USoundBase* SFXSound, const 
 
     // 3D 위치 기반 사운드로 재생합니다.
     SFXComp->bAllowSpatialization = true;
+	SFXComp->bIsUISound = true;
     SFXComp->SetWorldLocation(Location);
     SFXComp->SetSound(SFXSound);
     SFXComp->SetVolumeMultiplier(1.0f);
@@ -399,6 +427,20 @@ void USoundSubsystem::SetSFXEnabled(const bool bEnabled)
             ? FMath::Max(SFXVolumeBeforeMute, SoundSubsystemConstants::SilenceThreshold)
             : SoundSubsystemConstants::MinVolume
     );
+}
+
+
+void USoundSubsystem::SetBGMPitchMultiplier(const float PitchMultiplier)
+{
+    BGMPitchMultiplier = FMath::Clamp(PitchMultiplier, 0.01f, 4.0f);
+
+    for (UAudioComponent* BGMComponent : BGMPool)
+    {
+        if (IsValid(BGMComponent) && BGMComponent->IsPlaying())
+        {
+            BGMComponent->SetPitchMultiplier(BGMPitchMultiplier);
+        }
+    }
 }
 
 
@@ -555,6 +597,8 @@ UAudioComponent* USoundSubsystem::GetAvailableSFXComponent()
 
     NewComp->bAutoActivate = false;
     NewComp->bAutoDestroy = false;
+	NewComp->bIsUISound = true;
+    NewComp->SoundClassOverride = SFXSoundClass;
     NewComp->RegisterComponentWithWorld(World);
 
     NewComp->OnAudioFinishedNative.AddWeakLambda(this, [this, NewComp](UAudioComponent*)
@@ -596,6 +640,8 @@ void USoundSubsystem::InitializeSFXPool()
         {
             NewComp->bAutoActivate = false;
             NewComp->bAutoDestroy = false;
+			NewComp->bIsUISound = true;
+            NewComp->SoundClassOverride = SFXSoundClass;
             NewComp->RegisterComponentWithWorld(World);
 
             // 재생 완료 시 자동으로 가용 풀에 반환합니다.
@@ -631,6 +677,7 @@ void USoundSubsystem::RebuildSoundPools()
     CurrentBGMIndex = 0;
     NextBGMIndex = 1;
     FadeState = EBGMFadeState::None;
+    BGMPitchMultiplier = 1.0f;
 
     InitializeBGMPool();
     InitializeSFXPool();
@@ -655,6 +702,8 @@ void USoundSubsystem::InitializeBGMPool()
             NewComp->bAutoActivate = false;
             NewComp->bAutoDestroy = false;
             NewComp->bIsMusic = true;
+			NewComp->bIsUISound = true;
+            NewComp->SoundClassOverride = BGMSoundClass;
             NewComp->RegisterComponentWithWorld(World);
             BGMPool.Emplace(NewComp);
         }

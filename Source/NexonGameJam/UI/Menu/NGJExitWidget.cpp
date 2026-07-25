@@ -1,11 +1,14 @@
 #include "NGJExitWidget.h"
 
 #include "Components/Button.h"
+#include "Input/Reply.h"
+#include "InputCoreTypes.h"
 #include "Kismet/KismetSystemLibrary.h"
 
 void UNGJExitWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	SetIsFocusable(true);
 
 	if (!ensure(YesButton && NoButton))
 	{
@@ -31,6 +34,20 @@ void UNGJExitWidget::NativeDestruct()
 	Super::NativeDestruct();
 }
 
+FReply UNGJExitWidget::NativeOnPreviewKeyDown(
+	const FGeometry& InGeometry,
+	const FKeyEvent& InKeyEvent
+)
+{
+	if (InKeyEvent.GetKey() == EKeys::Escape)
+	{
+		HandleNoButtonClicked();
+		return FReply::Handled();
+	}
+
+	return Super::NativeOnPreviewKeyDown(InGeometry, InKeyEvent);
+}
+
 void UNGJExitWidget::HandleYesButtonClicked()
 {
 	YesButton->SetIsEnabled(false);
@@ -46,5 +63,6 @@ void UNGJExitWidget::HandleYesButtonClicked()
 
 void UNGJExitWidget::HandleNoButtonClicked()
 {
+	OnExitCancelled.Broadcast();
 	RemoveFromParent();
 }

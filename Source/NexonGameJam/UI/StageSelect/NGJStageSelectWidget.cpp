@@ -1,15 +1,83 @@
 #include "NGJStageSelectWidget.h"
 
 #include "Components/Button.h"
+#include "Components/ContentWidget.h"
+#include "Components/Image.h"
+#include "Components/PanelWidget.h"
+#include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Engine/DataTable.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Subsystem/NGJLevelTransitionSubsystem.h"
 #include "Subsystem/StageSubsystem.h"
 #include "UI/StageSelect/NGJStageEntryWidget.h"
+
+namespace
+{
+	void ApplyTabContentColors(
+		UWidget* Widget,
+		const FLinearColor& TextColor,
+		const FLinearColor& IconColor
+	)
+	{
+		if (!Widget)
+		{
+			return;
+		}
+
+		if (UTextBlock* TextBlock = Cast<UTextBlock>(Widget))
+		{
+			TextBlock->SetColorAndOpacity(FSlateColor(TextColor));
+		}
+		else if (UImage* Image = Cast<UImage>(Widget))
+		{
+			Image->SetColorAndOpacity(IconColor);
+		}
+
+		if (UPanelWidget* PanelWidget = Cast<UPanelWidget>(Widget))
+		{
+			for (int32 ChildIndex = 0;
+				ChildIndex < PanelWidget->GetChildrenCount();
+				++ChildIndex)
+			{
+				ApplyTabContentColors(
+					PanelWidget->GetChildAt(ChildIndex),
+					TextColor,
+					IconColor
+				);
+			}
+		}
+		else if (UContentWidget* ContentWidget = Cast<UContentWidget>(Widget))
+		{
+			ApplyTabContentColors(
+				ContentWidget->GetContent(),
+				TextColor,
+				IconColor
+			);
+		}
+	}
+}
+
+UNGJStageSelectWidget::UNGJStageSelectWidget(
+	const FObjectInitializer& ObjectInitializer
+)
+	: Super(ObjectInitializer)
+{
+	ActiveTabButtonImage = TSoftObjectPtr<UTexture2D>(
+		FSoftObjectPath(
+			TEXT("/Game/_Nexon/Texture/UI/StageSelect/T_StageSelect_Tab_Background.T_StageSelect_Tab_Background")
+		)
+	);
+	InactiveTabButtonImage = TSoftObjectPtr<UTexture2D>(
+		FSoftObjectPath(
+			TEXT("/Game/_Nexon/Texture/UI/StageSelect/T_StageSelect_Tab_Background2.T_StageSelect_Tab_Background2")
+		)
+	);
+}
 
 void UNGJStageSelectWidget::NativeOnInitialized()
 {
@@ -153,8 +221,52 @@ void UNGJStageSelectWidget::RefreshStageList()
 void UNGJStageSelectWidget::SelectCategory(const ENGJStageCategory NewCategory)
 {
 	CurrentCategory = NewCategory;
+	UpdateCategoryTabStyles();
 	OnCategoryChanged(CurrentCategory);
 	RefreshStageList();
+}
+
+void UNGJStageSelectWidget::UpdateCategoryTabStyles()
+{
+	ApplyCategoryTabStyle(
+		NormalStageButton,
+		CurrentCategory == ENGJStageCategory::Normal
+	);
+	ApplyCategoryTabStyle(
+		SpecialStageButton,
+		CurrentCategory == ENGJStageCategory::Special
+	);
+}
+
+void UNGJStageSelectWidget::ApplyCategoryTabStyle(
+	UButton* TabButton,
+	const bool bActive
+)
+{
+	if (!TabButton)
+	{
+		return;
+	}
+
+	const TSoftObjectPtr<UTexture2D>& ButtonImage =
+		bActive ? ActiveTabButtonImage : InactiveTabButtonImage;
+	if (!ButtonImage.IsNull())
+	{
+		if (UTexture2D* ButtonTexture = ButtonImage.LoadSynchronous())
+		{
+			FButtonStyle ButtonStyle = TabButton->GetStyle();
+			ButtonStyle.Normal.SetResourceObject(ButtonTexture);
+			ButtonStyle.Hovered.SetResourceObject(ButtonTexture);
+			ButtonStyle.Pressed.SetResourceObject(ButtonTexture);
+			TabButton->SetStyle(ButtonStyle);
+		}
+	}
+
+	ApplyTabContentColors(
+		TabButton->GetContent(),
+		bActive ? ActiveTabTextColor : InactiveTabTextColor,
+		bActive ? ActiveTabIconColor : InactiveTabIconColor
+	);
 }
 
 void UNGJStageSelectWidget::HandleNormalStageButtonClicked()
@@ -199,16 +311,27 @@ void UNGJStageSelectWidget::HandleStageEntrySelected(const int32 StageIndex)
 
 	UNGJLevelTransitionSubsystem& TransitionSubsystem =
 		UNGJLevelTransitionSubsystem::Get(this);
+	UStageSubsystem& StageSubsystem = UStageSubsystem::Get(this);
+	const ENGJPlayMode PreviousPlayMode =
+		StageSubsystem.GetCurrentPlayMode();
+	const int32 PreviousStageIndex =
+		StageSubsystem.GetCurrentStageIndex();
+
+	// Store the selected mode before the transition can open the destination
+	// level. The new level's BeginPlay may read this state immediately.
+	StageSubsystem.SetCurrentPlayMode(StageData->PlayMode);
+	StageSubsystem.SetCurrentStageIndex(StageIndex);
+
 	if (!TransitionSubsystem.TransitionToLevel(
 		StageData->StageLevel,
 		StageFadeOutDuration,
 		StageFadeInDuration
 	))
 	{
+		StageSubsystem.SetCurrentPlayMode(PreviousPlayMode);
+		StageSubsystem.SetCurrentStageIndex(PreviousStageIndex);
 		return;
 	}
-
-	UStageSubsystem::Get(this).SetCurrentStageIndex(StageIndex);
 }
 
 const FNGJStageSelectData* UNGJStageSelectWidget::FindStageDataByIndex(const int32 StageIndex) const
@@ -226,7 +349,9 @@ const FNGJStageSelectData* UNGJStageSelectWidget::FindStageDataByIndex(const int
 
 	for (const FNGJStageSelectData* StageData : StageRows)
 	{
-		if (StageData && StageData->StageIndex == StageIndex)
+		if (StageData
+			&& StageData->StageIndex == StageIndex
+			&& StageData->Category == CurrentCategory)
 		{
 			return StageData;
 		}

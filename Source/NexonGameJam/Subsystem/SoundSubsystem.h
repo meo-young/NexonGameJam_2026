@@ -66,6 +66,8 @@ class NEXONGAMEJAM_API USoundSubsystem : public UGameInstanceSubsystem
 // ─────────────────────────────────────────────────────────────
 public:
     /** 서브시스템 초기화 함수입니다. */
+    USoundSubsystem();
+
     virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 
     /** 서브시스템 종료 함수입니다. */
@@ -126,6 +128,13 @@ public:
     /** 데이터 테이블 행 이름으로 크로스페이드 전환하는 함수입니다. */
     UFUNCTION(BlueprintCallable, Category = "Sound|BGM")
     void CrossFadeBGMByName(FName RowName, float CrossFadeDuration = 2.0f);
+
+    /** 현재 재생 중인 BGM의 재생 속도와 음높이 배율을 변경합니다. */
+    UFUNCTION(BlueprintCallable, Category = "Sound|BGM")
+    void SetBGMPitchMultiplier(float PitchMultiplier);
+
+    UFUNCTION(BlueprintPure, Category = "Sound|BGM")
+    float GetBGMPitchMultiplier() const { return BGMPitchMultiplier; }
 
     
     
@@ -362,6 +371,9 @@ private:
 
     /** BGM을 다시 켰을 때 복원할 마지막 유효 볼륨입니다. */
     float BGMVolumeBeforeMute = 1.0f;
+
+    /** 현재 BGM AudioComponent에 적용할 Pitch 배율입니다. */
+    float BGMPitchMultiplier = 1.0f;
 
     /** 효과음을 다시 켰을 때 복원할 마지막 유효 볼륨입니다. */
     float SFXVolumeBeforeMute = 1.0f;

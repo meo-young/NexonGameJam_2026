@@ -7,6 +7,7 @@
 
 class UButton;
 class UDataTable;
+class UTexture2D;
 class UVerticalBox;
 class UNGJStageEntryWidget;
 class UWorld;
@@ -16,6 +17,9 @@ UCLASS()
 class NEXONGAMEJAM_API UNGJStageSelectWidget : public UNGJUserWidget
 {
 	GENERATED_BODY()
+
+public:
+	UNGJStageSelectWidget(const FObjectInitializer& ObjectInitializer);
 
 // ─────────────────────────────────────────────────────────────
 // User Widget Function
@@ -64,6 +68,12 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "스테이지")
 	void OnCategoryChanged(ENGJStageCategory NewCategory);
 
+	/** 현재 카테고리에 맞춰 일반·특수 탭의 버튼, 아이콘, 텍스트 스타일을 갱신합니다. */
+	void UpdateCategoryTabStyles();
+
+	/** 지정한 탭 버튼과 내부 아이콘·텍스트에 활성 또는 비활성 스타일을 적용합니다. */
+	void ApplyCategoryTabStyle(UButton* TabButton, bool bActive);
+
 private:
 	/** DataTable에서 지정한 인덱스에 해당하는 스테이지 정보를 찾습니다. */
 	const FNGJStageSelectData* FindStageDataByIndex(int32 StageIndex) const;
@@ -100,6 +110,30 @@ protected:
 	/** 뒤로가기 버튼을 눌렀을 때 이동할 레벨입니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "스테이지")
 	TSoftObjectPtr<UWorld> BackLevel;
+
+	/** 활성화된 탭 버튼에 표시할 배경 이미지입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "스테이지|탭 스타일")
+	TSoftObjectPtr<UTexture2D> ActiveTabButtonImage;
+
+	/** 활성화되지 않은 탭 버튼에 표시할 배경 이미지입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "스테이지|탭 스타일")
+	TSoftObjectPtr<UTexture2D> InactiveTabButtonImage;
+
+	/** 활성화된 탭의 텍스트 색상입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "스테이지|탭 스타일")
+	FLinearColor ActiveTabTextColor = FLinearColor(0.35f, 0.05f, 0.04f, 1.0f);
+
+	/** 활성화되지 않은 탭의 텍스트 색상입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "스테이지|탭 스타일")
+	FLinearColor InactiveTabTextColor = FLinearColor(1.0f, 0.82f, 0.68f, 1.0f);
+
+	/** 활성화된 탭의 아이콘 색상입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "스테이지|탭 스타일")
+	FLinearColor ActiveTabIconColor = FLinearColor(0.35f, 0.05f, 0.04f, 1.0f);
+
+	/** 활성화되지 않은 탭의 아이콘 색상입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "스테이지|탭 스타일")
+	FLinearColor InactiveTabIconColor = FLinearColor(1.0f, 0.82f, 0.68f, 1.0f);
 
 
 // ─────────────────────────────────────────────────────────────

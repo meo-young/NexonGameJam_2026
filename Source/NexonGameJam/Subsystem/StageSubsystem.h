@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Data/Stage/NGJPlayMode.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "StageSubsystem.generated.h"
 
@@ -57,6 +58,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "스테이지")
 	void ResetStage();
 
+	UFUNCTION(BlueprintPure, Category = "Stage")
+	ENGJPlayMode GetCurrentPlayMode() const { return CurrentPlayMode; }
+
+	UFUNCTION(BlueprintCallable, Category = "Stage")
+	void SetCurrentPlayMode(ENGJPlayMode NewPlayMode);
+
 
 // ─────────────────────────────────────────────────────────────
 // Stage State
@@ -65,5 +72,7 @@ private:
 	/** 현재 진행 중인 스테이지의 0 기반 인덱스입니다. */
 	UPROPERTY(VisibleAnywhere, BlueprintGetter = GetCurrentStageIndex, Category = "스테이지")
 	int32 CurrentStageIndex = 0;
-};
 
+	UPROPERTY(VisibleAnywhere, BlueprintGetter = GetCurrentPlayMode, Category = "Stage")
+	ENGJPlayMode CurrentPlayMode = ENGJPlayMode::Normal;
+};

@@ -10,40 +10,50 @@ class UTextBlock;
 class UButton;
 class UDataTable;
 class UEditableText;
+class UEndlessModeSubsystem;
 class UImage;
+class UMaterialInstanceDynamic;
 class UOpenAISubsystem;
+class UProgressBar;
+class URetainerBox;
 class UScrollBox;
 class UStageSubsystem;
 class UTexture2D;
 class UVerticalBox;
 class UWidget;
 class UNGJChatBubbleWidget;
-class FReply;
-class SEditableText;
-struct FCharacterEvent;
-struct FGeometry;
+class UNGJPopupWidget;
 struct FNGJStageChatData;
 
 /** 준비된 모든 대화가 화면에 출력되었을 때 호출되는 델리게이트입니다. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FNGJChatSequenceFinished);
 
-/** 정답 후속 대화와 완료 대기까지 끝났을 때 정답과 시도 횟수를 전달하는 델리게이트입니다. */
+/** 정답 후속 대화와 완료 대기까지 끝났을 때 정답과 획득 점수를 전달합니다. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
 	FNGJCorrectAnswerFound,
 	FString, AnswerWord,
-	int32, AttemptCount
+	int32, Score
 );
 
-/** HP가 모두 소진된 뒤 결과 화면을 표시할 수 있도록 시도 횟수를 전달합니다. */
+/** 일반 스테이지 제한 시간이 끝난 뒤 결과 화면에 현재 점수를 전달합니다. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(
-	FNGJChatHPDepleted,
-	int32, AttemptCount
+	FNGJChatStageTimedOut,
+	int32, Score
+);
+
+/** 무한 모드 종료 시 모든 정답에서 누적한 총점을 전달합니다. */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(
+	FNGJEndlessModeFinished,
+	int32, TotalScore
 );
 
 UCLASS()
 class NEXONGAMEJAM_API UNGJChatWidget : public UNGJUserWidget
 {
 	GENERATED_BODY()
+
+public:
+	UNGJChatWidget(const FObjectInitializer& ObjectInitializer);
 
 // ─────────────────────────────────────────────────────────────
 // User Widget Function
@@ -57,6 +67,12 @@ protected:
 
 	/** 위젯 제거 시 OpenAI 이벤트와 타이머를 정리합니다. */
 	virtual void NativeDestruct() override;
+
+	/** 채팅 입력 중 ESC를 먼저 받아 종료 확인 팝업을 표시합니다. */
+	virtual FReply NativeOnPreviewKeyDown(
+		const FGeometry& InGeometry,
+		const FKeyEvent& InKeyEvent
+	) override;
 
 
 
@@ -107,16 +123,19 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "대화|스테이지")
 	FNGJCorrectAnswerFound OnCorrectAnswerFound;
 
-	/** 오답으로 HP가 0이 되고 결과 화면 대기 시간이 끝나면 호출됩니다. */
-	UPROPERTY(BlueprintAssignable, Category = "채팅|HP")
-	FNGJChatHPDepleted OnHPDepleted;
+	/** 일반 스테이지 제한 시간이 끝나고 결과 화면 대기 시간이 끝나면 호출됩니다. */
+	UPROPERTY(BlueprintAssignable, Category = "Chat|Timer")
+	FNGJChatStageTimedOut OnStageTimedOut;
+
+	UPROPERTY(BlueprintAssignable, Category = "Endless")
+	FNGJEndlessModeFinished OnEndlessModeFinished;
 
 protected:
 	/** Enter 입력으로 플레이어의 프롬프트를 전송합니다. */
 	UFUNCTION()
 	void HandleChatCommitted(const FText& Text, ETextCommit::Type CommitMethod);
 
-	/** 붙여넣기 등으로 들어온 영문을 입력창에서 제거합니다. */
+	/** 한글 IME 조합은 유지하면서 확정된 영문 문자만 입력창에서 제거합니다. */
 	UFUNCTION()
 	void HandleChatTextChanged(const FText& Text);
 
@@ -144,6 +163,9 @@ protected:
 	UFUNCTION()
 	void HandleStageChanged(int32 PreviousStageIndex, int32 CurrentStageIndex);
 
+	UFUNCTION()
+	void HandleStagePopupFinished();
+
 
 
 // ─────────────────────────────────────────────────────────────
@@ -156,8 +178,14 @@ private:
 	/** 입력한 프롬프트의 글자 수와 문자 구성이 채팅 규칙에 맞는지 검사합니다. */
 	bool ValidatePrompt(const FString& Prompt);
 
-	/** 키보드로 직접 입력한 영문을 EditableText에 추가되기 전에 차단합니다. */
-	FReply HandleChatInputKeyChar(const FGeometry& Geometry, const FCharacterEvent& CharacterEvent);
+	/** 입력 문장에 현재 스테이지의 정답 문구가 포함되어 있는지 검사합니다. */
+	bool DoesPromptContainAnswer(const FString& Prompt) const;
+
+	/** 정답이 포함된 입력을 초기화하고 오류 연출과 시간 차감을 적용합니다. */
+	bool RejectPromptContainingAnswer(const FString& Prompt);
+
+	/** 정답 입력 차단 다음 프레임에 채팅 입력 포커스와 한글 IME를 복구합니다. */
+	void RestoreChatInputAfterRejection();
 
 	/** 잘못된 입력이 감지되었을 때 입력 영역의 좌우 흔들림을 시작합니다. */
 	void PlayInvalidInputShake();
@@ -189,6 +217,17 @@ private:
 	/** 지정한 스테이지 인덱스와 일치하는 DataTable 대화를 재생합니다. */
 	bool StartStageConversationByIndex(int32 StageIndex);
 
+	/** Loads the next random Endless Mode word and displays its popup. */
+	bool StartNextEndlessRound();
+
+	/** 현재 무한 모드 단계에 맞춰 재생 중인 BGM Pitch를 갱신합니다. */
+	void UpdateEndlessBGMPitch();
+
+	/** Finishes an Endless Mode run after the timeout failure image delay. */
+	void CompleteEndlessModeAfterTimeout();
+
+	bool IsEndlessMode() const;
+
 	/** 플레이어 프롬프트 아래에 AI 응답 대기 말풍선을 생성합니다. */
 	void ShowAIWaitingBubble();
 
@@ -200,6 +239,12 @@ private:
 
 	/** 대기 중인 AI 말풍선에 실제 응답을 저장하고 재생을 준비합니다. */
 	void ResolveAIWaitingBubble(const FText& ResponseText);
+
+	/** 현재 스테이지의 실패 대사를 무작위로 선택해 표시합니다. */
+	void ResolveFailedAIResponse();
+
+	/** 현재 스테이지의 비어 있지 않은 실패 대사 중 하나를 무작위로 반환합니다. */
+	FText GetRandomRequestFailedText() const;
 
 	/** '. . .' 타자 효과가 끝난 뒤 실제 응답 출력까지의 최소 대기 시간을 시작합니다. */
 	void StartAIResponseDelay();
@@ -213,11 +258,30 @@ private:
 	/** 정답 AI 응답 뒤에 현재 스테이지의 정답 후속 대화를 재생합니다. */
 	void StartCorrectAnswerConversation();
 
-	/** 지정한 이미지를 StageBackground에 적용합니다. */
-	bool ApplyStageBackgroundImage(
-		const TSoftObjectPtr<UTexture2D>& BackgroundImage,
+	/** 지정한 왼쪽/오른쪽 이미지를 각 StageBackground 위젯에 적용합니다. */
+	bool ApplyStageBackgroundImages(
+		const TSoftObjectPtr<UTexture2D>& LeftBackgroundImage,
+		const TSoftObjectPtr<UTexture2D>& RightBackgroundImage,
 		bool bClearWhenNull = false
 	);
+
+	/** 좌우 Retainer Box의 화자 강조 머티리얼을 준비합니다. */
+	void InitializeSpeakerVisualEffects();
+
+	/** 지정한 화자만 컬러로 표시하고 반대쪽은 흑백으로 전환합니다. */
+	void SetActiveSpeakerVisual(ENGJChatSpeaker Speaker);
+
+	/** 활성 화자를 해제하고 좌우 이미지를 모두 흑백으로 전환합니다. */
+	void ClearActiveSpeakerVisual();
+
+	/** 현재 색상 값에서 지정한 좌우 목표값까지 보간을 시작합니다. */
+	void StartSpeakerColorTransition(float LeftTarget, float RightTarget);
+
+	/** 화자 강조 색상 보간을 갱신합니다. */
+	void UpdateSpeakerColorTransition();
+
+	/** 좌우 화자 머티리얼에 현재 색상 값을 적용합니다. */
+	void ApplySpeakerColorAmounts(float LeftAmount, float RightAmount);
 
 	/** 현재 스테이지의 성공 배경을 표시합니다. */
 	void ShowSuccessBackground();
@@ -243,23 +307,26 @@ private:
 	/** 입력 프롬프트를 표시하거나 숨깁니다. */
 	void SetPromptInputActive(bool bActive);
 
-	/** AI 응답이 현재 스테이지의 정답 단어와 일치하는지 검사합니다. */
+	void StartStageCountdown();
+	void AdvanceStageCountdown();
+	void FinishStageByTimeout();
+	void UpdateTimerBar();
+	void UpdateScoreText();
+
+	/** AI 응답 문장에 현재 스테이지의 정답 단어가 포함되어 있는지 검사합니다. */
 	bool IsCorrectAIResponse(const FString& ResponseText) const;
 
 	/** 정답 AI 말풍선 표시 시간이 끝난 뒤 게임 종료 이벤트를 호출합니다. */
 	void CompleteGameWithCorrectAnswer();
 
-	/** 현재 HP를 HPCountText에 CurrentHP/MaxHP 형식으로 표시합니다. */
-	void UpdateHPText();
+	/** 오답 AI 응답 하나를 처리하고 제한 시간이 끝났는지 반환합니다. */
+	bool ApplyIncorrectAnswerTimePenalty();
 
-	/** 오답 AI 응답 하나를 처리하고 HP가 소진되었는지 반환합니다. */
-	bool ConsumeHPForIncorrectAIResponse();
+	/** 제한 시간이 끝난 뒤 결과 화면 이벤트를 호출할 타이머를 시작합니다. */
+	void ScheduleStageTimeoutCompletion();
 
-	/** HP가 0이 된 뒤 결과 화면 이벤트를 호출할 타이머를 시작합니다. */
-	void ScheduleHPDepletionCompletion();
-
-	/** HP 소진 결과 화면 이벤트를 호출합니다. */
-	void CompleteGameWithHPDepleted();
+	/** 제한 시간 종료 결과 화면 이벤트를 호출합니다. */
+	void CompleteStageTimeout();
 
 
 
@@ -270,6 +337,9 @@ protected:
 	/** 스테이지별 시작 대화가 등록된 DataTable입니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "대화|스테이지")
 	TObjectPtr<UDataTable> StageChatDataTable;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Chat|Stage")
+	TSubclassOf<UNGJPopupWidget> PopupWidgetClass;
 
 	/** 게임 시작 시 순서대로 출력할 대화 배열입니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화|시작 데이터")
@@ -299,6 +369,10 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화|연출", meta = (ClampMin = "0.0"))
 	float BubbleSpacing = 50.0f;
 
+	/** 말풍선이 스크롤 영역의 좌우 경계에 붙어 글자가 잘리지 않도록 확보하는 여백입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화|말풍선", meta = (ClampMin = "0.0"))
+	float BubbleSidePadding = 16.0f;
+
 	/** OpenAI 응답을 기다리는 동안 AI 말풍선에 표시할 문장입니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화|연출")
 	FText AIWaitingText = FText::FromString(TEXT(". . ."));
@@ -311,21 +385,79 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화|배경", meta = (ClampMin = "0.0"))
 	float FailureBackgroundDisplayDuration = 1.0f;
 
-	/** 스테이지 시작 시 플레이어가 보유하는 최대 HP입니다. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "채팅|HP", meta = (ClampMin = "1"))
-	int32 MaxHP = 10;
+	/** Color used when the stage timer is completely full. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Chat|Timer")
+	FLinearColor TimerStartColor =
+		FLinearColor(0.1f, 0.85f, 0.2f, 1.0f);
 
-	/** HP가 0이 된 뒤 RankStatusWidget을 표시하기 전 대기 시간입니다. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "채팅|HP", meta = (ClampMin = "0.0"))
-	float HPDepletionResultDelay = 1.0f;
+	/** Color approached as the remaining stage time reaches zero. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Chat|Timer")
+	FLinearColor TimerEndColor =
+		FLinearColor(1.0f, 0.05f, 0.05f, 1.0f);
+
+	/** 제한 시간이 끝난 뒤 RankStatusWidget을 표시하기 전 대기 시간입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Chat|Timer", meta = (ClampMin = "0.0"))
+	float StageTimeoutResultDelay = 1.0f;
+
+	/** 타이머와 게이지를 갱신하는 간격입니다. 기본값은 초당 10회입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Chat|Timer", meta = (ClampMin = "0.01"))
+	float TimerUpdateInterval = 0.1f;
+
+	/** 무한 모드 첫 단계에 적용할 BGM Pitch입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Endless|BGM", meta = (ClampMin = "0.01", ClampMax = "4.0"))
+	float EndlessBGMBasePitch = 1.0f;
+
+	/** 무한 모드 단계가 하나 증가할 때마다 더할 BGM Pitch입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Endless|BGM", meta = (ClampMin = "0.0", ClampMax = "4.0"))
+	float EndlessBGMPitchIncreasePerRound = 0.05f;
+
+	/** 무한 모드 BGM이 도달할 수 있는 최대 Pitch입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Endless|BGM", meta = (ClampMin = "0.01", ClampMax = "4.0"))
+	float EndlessBGMMaxPitch = 1.5f;
 
 	/** OpenAI 요청이 실패했을 때 AI 말풍선에 표시할 문장입니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화|연출")
-	FText AIRequestFailedText = FText::FromString(TEXT("응답을 불러오지 못했습니다."));
+	FText AIRequestFailedText = FText::FromString(TEXT("잠깐, 무슨 말을 하려 했더라?"));
 
 	/** 플레이어가 한 번에 입력할 수 있는 최대 글자 수입니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화|입력", meta = (ClampMin = "1"))
 	int32 MaxChatInputLength = 30;
+
+	/** 활성 화자 이미지에 적용할 컬러 비율입니다. 1이면 원래 색상입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화|화자 연출", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float ActiveSpeakerColorAmount = 1.0f;
+
+	/** 비활성 화자 이미지에 적용할 컬러 비율입니다. 0이면 완전한 흑백입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화|화자 연출", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float InactiveSpeakerColorAmount = 0.0f;
+
+	/** 말하고 있는 화자 이미지에 적용할 크기 배율입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화|화자 연출", meta = (ClampMin = "0.0"))
+	float ActiveSpeakerImageScale = 1.1f;
+
+	/** 말하고 있지 않은 화자 이미지에 적용할 크기 배율입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화|화자 연출", meta = (ClampMin = "0.0"))
+	float InactiveSpeakerImageScale = 1.0f;
+
+	/** 말하는 화자 이미지를 화면 중앙 방향으로 이동할 거리입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화|화자 연출", meta = (ClampMin = "0.0"))
+	float ActiveSpeakerCenterOffset = 30.0f;
+
+	/** 화자가 바뀔 때 컬러와 흑백 사이를 전환하는 시간입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화|화자 연출", meta = (ClampMin = "0.0"))
+	float SpeakerColorTransitionDuration = 0.2f;
+
+	/** 화자 색상 전환을 갱신하는 간격입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화|화자 연출", meta = (ClampMin = "0.01"))
+	float SpeakerColorTransitionInterval = 0.016f;
+
+	/** Retainer Effect Material에서 컬러 비율을 제어하는 Scalar Parameter 이름입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화|화자 연출")
+	FName SpeakerColorParameterName = TEXT("ColorAmount");
+
+	/** Retainer Box가 자식 UI를 Effect Material에 전달할 Texture Parameter 이름입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화|화자 연출")
+	FName SpeakerTextureParameterName = TEXT("Texture");
 
 	/** 잘못된 입력이 감지되었을 때 입력 영역이 흔들리는 시간입니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화|입력", meta = (ClampMin = "0.0"))
@@ -357,9 +489,21 @@ protected:
 // Widget Variable
 // ─────────────────────────────────────────────────────────────
 protected:
-	/** 현재 스테이지의 배경 이미지를 표시하는 위젯입니다. */
+	/** 현재 스테이지의 왼쪽 배경 이미지를 표시하는 위젯입니다. */
 	UPROPERTY(meta = (BindWidget))
-	TObjectPtr<UImage> StageBackground;
+	TObjectPtr<UImage> StageBackground_Left;
+
+	/** 현재 스테이지의 오른쪽 배경 이미지를 표시하는 위젯입니다. */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UImage> StageBackground_Right;
+
+	/** 왼쪽 스테이지 이미지를 감싸는 흑백 효과용 Retainer Box입니다. */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<URetainerBox> StageBackground_Left_Retainer;
+
+	/** 오른쪽 스테이지 이미지를 감싸는 흑백 효과용 Retainer Box입니다. */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<URetainerBox> StageBackground_Right_Retainer;
 
 	/** 생성된 말풍선을 세로 방향으로 쌓는 패널입니다. */
 	UPROPERTY(meta = (BindWidget))
@@ -377,9 +521,16 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> ChatErrorText;
 
-	/** 남은 HP를 CurrentHP/MaxHP 형식으로 표시하는 텍스트입니다. */
-	UPROPERTY(meta = (BindWidget))
+	/** 이전 체력 UI와의 에셋 호환을 위해 남겨 둔 선택적 위젯이며 항상 숨깁니다. */
+	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> HPCountText;
+
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UProgressBar> TimerBar;
+
+	/** 현재 플레이에서 실제 획득해 누적된 점수를 표시합니다. */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UTextBlock> ScoreText;
 
 	/** 입력창과 전송 버튼을 함께 숨기기 위한 부모 위젯입니다. */
 	UPROPERTY(meta = (BindWidget))
@@ -396,6 +547,12 @@ protected:
 	/** 현재 스테이지 인덱스와 변경 이벤트를 관리하는 StageSubsystem입니다. */
 	UPROPERTY(Transient)
 	TObjectPtr<UStageSubsystem> StageSubsystem;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UEndlessModeSubsystem> EndlessModeSubsystem;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UNGJPopupWidget> PopupWidgetInstance;
 
 
 
@@ -419,33 +576,93 @@ protected:
 	UPROPERTY(BlueprintReadOnly, Category = "대화|상태")
 	int32 PlayerAttemptCount = 0;
 
-	/** 현재 남아 있는 HP입니다. */
-	UPROPERTY(BlueprintReadOnly, Category = "채팅|HP")
-	int32 CurrentHP = 10;
+	UPROPERTY(BlueprintReadOnly, Category = "Chat|Timer")
+	int32 CurrentTimeLimit = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Chat|Timer")
+	float RemainingTime = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Chat|Timer")
+	int32 CurrentIncorrectAnswerTimePenalty = 5;
 
 	/** 현재 스테이지에서 정답 AI 응답 뒤에 출력할 후속 대화입니다. */
 	UPROPERTY(BlueprintReadOnly, Category = "대화|상태")
 	TArray<FNGJChatMessage> CurrentCorrectAnswerMessages;
 
-	/** 현재 스테이지의 기본 배경 이미지입니다. */
-	UPROPERTY(BlueprintReadOnly, Category = "대화|배경")
-	TSoftObjectPtr<UTexture2D> CurrentDefaultBackgroundImage;
+	/** 현재 스테이지에서 응답 실패 시 무작위로 출력할 AI 대사입니다. */
+	UPROPERTY(BlueprintReadOnly, Category = "대화|상태")
+	TArray<FText> CurrentRequestFailedMessages;
 
-	/** 현재 스테이지의 성공 배경 이미지입니다. */
-	UPROPERTY(BlueprintReadOnly, Category = "대화|배경")
-	TSoftObjectPtr<UTexture2D> CurrentSuccessBackgroundImage;
+	/** 현재 스테이지 상대 캐릭터의 성격과 말투를 지정하는 OpenAI 추가 지침입니다. */
+	UPROPERTY(BlueprintReadOnly, Category = "대화|상태")
+	FString CurrentAICharacterInstructions;
 
-	/** 현재 스테이지의 실패 배경 이미지입니다. */
+	/** 현재 스테이지의 왼쪽 기본 배경 이미지입니다. */
 	UPROPERTY(BlueprintReadOnly, Category = "대화|배경")
-	TSoftObjectPtr<UTexture2D> CurrentFailureBackgroundImage;
+	TSoftObjectPtr<UTexture2D> CurrentLeftDefaultBackgroundImage;
+
+	/** 현재 스테이지의 오른쪽 기본 배경 이미지입니다. */
+	UPROPERTY(BlueprintReadOnly, Category = "대화|배경")
+	TSoftObjectPtr<UTexture2D> CurrentRightDefaultBackgroundImage;
+
+	/** 현재 스테이지의 왼쪽 성공 배경 이미지입니다. */
+	UPROPERTY(BlueprintReadOnly, Category = "대화|배경")
+	TSoftObjectPtr<UTexture2D> CurrentLeftSuccessBackgroundImage;
+
+	/** 현재 스테이지의 오른쪽 성공 배경 이미지입니다. */
+	UPROPERTY(BlueprintReadOnly, Category = "대화|배경")
+	TSoftObjectPtr<UTexture2D> CurrentRightSuccessBackgroundImage;
+
+	/** 현재 스테이지의 왼쪽 실패 배경 이미지입니다. */
+	UPROPERTY(BlueprintReadOnly, Category = "대화|배경")
+	TSoftObjectPtr<UTexture2D> CurrentLeftFailureBackgroundImage;
+
+	/** 현재 스테이지의 오른쪽 실패 배경 이미지입니다. */
+	UPROPERTY(BlueprintReadOnly, Category = "대화|배경")
+	TSoftObjectPtr<UTexture2D> CurrentRightFailureBackgroundImage;
 
 private:
 	/** 다음에 화면에 출력할 대화의 배열 인덱스입니다. */
-	/** 영문 제거를 위해 텍스트를 갱신하는 동안 OnTextChanged가 재진입하는 것을 방지합니다. */
+	/** 영문 제거를 위한 SetText 호출이 OnTextChanged에 재진입하는 것을 방지합니다. */
 	bool bUpdatingChatInputText = false;
 
-	/** 영문 키 입력을 삽입 전에 차단하기 위한 Slate 입력 위젯입니다. */
-	TSharedPtr<SEditableText> SlateChatInput;
+	/** 왼쪽 Retainer Box의 동적 화자 효과 머티리얼입니다. */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> LeftSpeakerEffectMaterial;
+
+	/** 오른쪽 Retainer Box의 동적 화자 효과 머티리얼입니다. */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> RightSpeakerEffectMaterial;
+
+	/** 현재 왼쪽 이미지의 컬러 비율입니다. */
+	float CurrentLeftSpeakerColorAmount = 0.0f;
+
+	/** 현재 오른쪽 이미지의 컬러 비율입니다. */
+	float CurrentRightSpeakerColorAmount = 0.0f;
+
+	/** 현재 전환을 시작한 왼쪽 컬러 비율입니다. */
+	float SpeakerTransitionStartLeft = 0.0f;
+
+	/** 현재 전환을 시작한 오른쪽 컬러 비율입니다. */
+	float SpeakerTransitionStartRight = 0.0f;
+
+	/** 현재 전환의 왼쪽 목표 컬러 비율입니다. */
+	float SpeakerTransitionTargetLeft = 0.0f;
+
+	/** 현재 전환의 오른쪽 목표 컬러 비율입니다. */
+	float SpeakerTransitionTargetRight = 0.0f;
+
+	/** 화자 색상 전환의 누적 진행 시간입니다. */
+	float SpeakerColorTransitionElapsed = 0.0f;
+
+	/** 왼쪽 이미지에 디자이너에서 설정된 원래 Render Translation입니다. */
+	FVector2D LeftSpeakerBaseTranslation = FVector2D::ZeroVector;
+
+	/** 오른쪽 이미지에 디자이너에서 설정된 원래 Render Translation입니다. */
+	FVector2D RightSpeakerBaseTranslation = FVector2D::ZeroVector;
+
+	/** 좌우 이미지의 원래 Render Translation을 저장했는지 나타냅니다. */
+	bool bSpeakerBaseTranslationsCaptured = false;
 
 	/** 쉐이크를 시작하기 전 입력 영역의 Render Translation입니다. */
 	FVector2D InputContainerBaseTranslation = FVector2D::ZeroVector;
@@ -493,11 +710,15 @@ private:
 	/** 수신한 AI 응답이 정답이며 타자 효과 종료를 기다리는 상태입니다. */
 	bool bCorrectAnswerPending = false;
 
-	/** 현재 출력 중인 AI 응답이 정상 수신되어 오답 HP 판정 대상인지 나타냅니다. */
-	bool bPendingAIResponseConsumesHP = false;
+	/** 현재 출력 중인 AI 응답이 오답 시간 차감 대상인지 나타냅니다. */
+	bool bPendingAIResponseAppliesPenalty = false;
 
 	/** 정답 처리가 끝나 더 이상 채팅 입력을 받지 않는 상태입니다. */
 	bool bGameFinished = false;
+
+	bool bEndlessMode = false;
+
+	bool bStageTimerStarted = false;
 
 	/** 현재 정답 후속 대화를 순서대로 출력 중인지 나타냅니다. */
 	bool bPlayingCorrectAnswerMessages = false;
@@ -510,6 +731,9 @@ private:
 
 	/** 마지막 말풍선이 끝난 뒤 입력창 표시를 지연하기 위한 타이머입니다. */
 	FTimerHandle PromptActivationTimerHandle;
+
+	/** 정답 입력 차단 뒤 한글 IME 포커스를 다음 프레임에 복구하는 타이머입니다. */
+	FTimerHandle ChatInputFocusRestoreTimerHandle;
 
 	/** 잘못된 입력에 대한 입력 영역 쉐이크를 반복 갱신하는 타이머입니다. */
 	FTimerHandle InvalidInputShakeTimerHandle;
@@ -526,9 +750,16 @@ private:
 	/** 플레이어 말풍선 완료 후 '. . .' 생성을 지연하기 위한 타이머입니다. */
 	FTimerHandle AIWaitingBubbleTimerHandle;
 
-	/** HP가 0이 된 뒤 결과 화면 이벤트를 지연 호출하는 타이머입니다. */
-	FTimerHandle HPDepletionTimerHandle;
+	/** 제한 시간이 끝난 뒤 결과 화면 이벤트를 지연 호출하는 타이머입니다. */
+	FTimerHandle StageTimeoutResultTimerHandle;
+
+	FTimerHandle EndlessTransitionTimerHandle;
 
 	/** 실패 배경을 기본 배경으로 복구하는 타이머입니다. */
 	FTimerHandle FailureBackgroundTimerHandle;
+
+	/** 화자 이미지의 컬러/흑백 전환을 갱신하는 타이머입니다. */
+	FTimerHandle SpeakerColorTransitionTimerHandle;
+
+	FTimerHandle StageCountdownTimerHandle;
 };

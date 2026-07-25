@@ -7,7 +7,7 @@
 #include "NGJPlayerController.generated.h"
 
 class UNGJChatWidget;
-class UNGJNameWidget;
+class UNGJExitWidget;
 class UNGJRankStatusWidget;
 enum class ENGJRankStatus : uint8;
 class FWeakWidgetPath;
@@ -26,10 +26,17 @@ class NEXONGAMEJAM_API ANGJPlayerController : public APlayerController
 public:
 	ANGJPlayerController();
 
+	/** 스테이지 진행을 일시정지하고 종료 확인 위젯을 표시합니다. */
+	UFUNCTION(BlueprintCallable, Category = "UI|Exit")
+	void ShowExitWidget();
+
 	/**
 	 * 게임 시작 시 채팅 위젯을 생성하고 입력 모드를 설정하는 함수입니다.
 	 */
 	virtual void BeginPlay() override;
+
+	/** ESC 입력을 스테이지 진행 상태와 일시정지 상태 모두에서 받습니다. */
+	virtual void SetupInputComponent() override;
 
 	/** 컨트롤러가 종료될 때 애플리케이션 활성화 이벤트를 정리합니다. */
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -39,6 +46,11 @@ public:
 // Input Focus Function
 // ─────────────────────────────────────────────────────────────
 private:
+	void HandleEscapePressed();
+
+	UFUNCTION()
+	void HandleExitCancelled();
+
 	/** UI 입력 모드와 마우스 커서 설정을 채팅 화면에 맞게 적용합니다. */
 	void ApplyChatInputMode();
 
@@ -62,16 +74,16 @@ private:
 
 	/** AI가 정답 단어를 말하면 채팅을 종료하고 승리 랭킹 위젯을 표시합니다. */
 	UFUNCTION()
-	void HandleCorrectAnswerFound(FString AnswerWord, int32 AttemptCount);
+	void HandleCorrectAnswerFound(FString AnswerWord, int32 Score);
 
-	/** 채팅 HP가 모두 소진되면 닉네임 입력 없이 패배 결과 화면을 표시합니다. */
+	/** 일반 스테이지 제한 시간이 끝나면 패배 결과 화면을 표시합니다. */
 	UFUNCTION()
-	void HandleChatHPDepleted(int32 AttemptCount);
+	void HandleChatStageTimedOut(int32 Score);
+
+	UFUNCTION()
+	void HandleEndlessModeFinished(int32 TotalScore);
 
 	/** 닉네임 입력이 완료되면 현재 기록으로 승리 랭킹 위젯을 표시합니다. */
-	UFUNCTION()
-	void HandlePlayerNameConfirmed(FString PlayerName);
-
 	/** 승패 상태와 플레이어 기록으로 랭킹 결과 위젯을 생성합니다. */
 	void ShowRankStatusWidget(
 		const FString& PlayerName,
@@ -123,14 +135,14 @@ protected:
 	UPROPERTY(Transient)
 	TObjectPtr<UNGJChatWidget> ChatWidgetInstance;
 
-	/** 정답 후속 대화가 끝난 뒤 생성할 닉네임 입력 위젯 클래스입니다. */
+	/** ESC 입력 시 표시할 종료 확인 위젯 클래스입니다. */
 	UPROPERTY(EditDefaultsOnly, Category = "변수|UI")
-	TSubclassOf<UNGJNameWidget> NameWidgetClass;
+	TSubclassOf<UNGJExitWidget> ExitWidgetClass;
 
-	/** 생성되어 Viewport에 추가된 닉네임 입력 위젯 인스턴스입니다. */
 	UPROPERTY(Transient)
-	TObjectPtr<UNGJNameWidget> NameWidgetInstance;
+	TObjectPtr<UNGJExitWidget> ExitWidgetInstance;
 
+	/** 정답 후속 대화가 끝난 뒤 생성할 닉네임 입력 위젯 클래스입니다. */
 	/** 게임 종료 시 생성할 랭킹 결과 위젯 클래스입니다. */
 	UPROPERTY(EditDefaultsOnly, Category = "변수|UI")
 	TSubclassOf<UNGJRankStatusWidget> RankStatusWidgetClass;
@@ -138,7 +150,6 @@ protected:
 	/** 게임 종료 뒤 Viewport에 추가된 랭킹 결과 위젯입니다. */
 	UPROPERTY(Transient)
 	TObjectPtr<UNGJRankStatusWidget> RankStatusWidgetInstance;
-
 
 // ─────────────────────────────────────────────────────────────
 // Input Focus Option
@@ -162,6 +173,6 @@ private:
 	/** 애플리케이션 복귀 후 포커스를 지연 복구하는 티커 핸들입니다. */
 	FTSTicker::FDelegateHandle FocusRestoreTickerHandle;
 
-	/** 닉네임 확정 뒤 RankStatusWidget에 전달할 현재 스테이지 시도 횟수입니다. */
-	int32 PendingAttemptCount = 0;
+	/** RankStatusWidget과 MongoDB에 전달할 현재 플레이 점수입니다. */
+	int32 PendingScore = 0;
 };

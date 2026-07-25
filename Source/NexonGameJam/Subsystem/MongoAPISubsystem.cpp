@@ -371,6 +371,103 @@ void UMongoAPISubsystem::SubmitRankData(
 	);
 }
 
+void UMongoAPISubsystem::CheckPlayerNameAvailability(const FString& PlayerName)
+{
+	const FString SafePlayerName = PlayerName.TrimStartAndEnd();
+	if (SafePlayerName.IsEmpty())
+	{
+		OnPlayerNameChecked.Broadcast(false);
+		return;
+	}
+
+	FString ConnectionUri;
+	FString DatabaseName;
+	FString CollectionName;
+	FString SettingsError;
+
+	if (!TryBuildConnectionSettings(
+		ConnectionUri,
+		DatabaseName,
+		CollectionName,
+		SettingsError,
+		true
+	))
+	{
+		OnRequestFailed.Broadcast(0, SettingsError);
+		return;
+	}
+
+	const TWeakObjectPtr<UMongoAPISubsystem> WeakThis(this);
+	Async(
+		EAsyncExecution::ThreadPool,
+		[
+			WeakThis,
+			ConnectionUri,
+			DatabaseName,
+			CollectionName,
+			SafePlayerName
+		]()
+		{
+			bool bSucceeded = false;
+			bool bAvailable = false;
+			FString ErrorMessage;
+
+			try
+			{
+				GetMongoDriverInstance();
+
+				const std::string ConnectionUriUtf8 = TCHAR_TO_UTF8(*ConnectionUri);
+				const std::string DatabaseNameUtf8 = TCHAR_TO_UTF8(*DatabaseName);
+				const std::string CollectionNameUtf8 = TCHAR_TO_UTF8(*CollectionName);
+				const std::string PlayerNameUtf8 = TCHAR_TO_UTF8(*SafePlayerName);
+
+				mongocxx::client Client{mongocxx::uri{ConnectionUriUtf8}};
+				mongocxx::collection Collection =
+					Client[DatabaseNameUtf8][CollectionNameUtf8];
+				const auto PlayerFilter =
+					bsoncxx::builder::basic::make_document(
+						bsoncxx::builder::basic::kvp(
+							"playerName",
+							PlayerNameUtf8
+						)
+					);
+
+				bAvailable =
+					Collection.count_documents(PlayerFilter.view()) == 0;
+				bSucceeded = true;
+			}
+			catch (const std::exception& Exception)
+			{
+				ErrorMessage = UTF8_TO_TCHAR(Exception.what());
+			}
+
+			AsyncTask(
+				ENamedThreads::GameThread,
+				[
+					WeakThis,
+					bSucceeded,
+					bAvailable,
+					ErrorMessage
+				]()
+				{
+					if (!WeakThis.IsValid())
+					{
+						return;
+					}
+
+					if (bSucceeded)
+					{
+						WeakThis->OnPlayerNameChecked.Broadcast(bAvailable);
+						return;
+					}
+
+					WeakThis->OnRequestFailed.Broadcast(0, ErrorMessage);
+				}
+			);
+		}
+	);
+}
+
 void UMongoAPISubsystem::RequestRankData(
 	const FString& CurrentPlayerName,
 	const int32 CurrentPlayerScore,
@@ -457,7 +554,7 @@ void UMongoAPISubsystem::RequestRankData(
 					const auto BestScoreUpdate =
 						bsoncxx::builder::basic::make_document(
 							bsoncxx::builder::basic::kvp(
-								"$min",
+								"$max",
 								bsoncxx::builder::basic::make_document(
 									bsoncxx::builder::basic::kvp(
 										"score",
@@ -497,7 +594,7 @@ void UMongoAPISubsystem::RequestRankData(
 				mongocxx::options::find FindOptions;
 				FindOptions.sort(
 					bsoncxx::builder::basic::make_document(
-						bsoncxx::builder::basic::kvp("score", 1)
+						bsoncxx::builder::basic::kvp("score", -1)
 					)
 				);
 				FindOptions.limit(SafeMaxRankCount);
@@ -541,7 +638,7 @@ void UMongoAPISubsystem::RequestRankData(
 						"score",
 						bsoncxx::builder::basic::make_document(
 							bsoncxx::builder::basic::kvp(
-								"$lt",
+								"$gt",
 								EffectivePlayerScore
 							)
 						)

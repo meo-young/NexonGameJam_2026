@@ -24,6 +24,12 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
 	FNGJRankData, PlayerRank
 );
 
+/** 입력한 닉네임의 사용 가능 여부를 전달하는 델리게이트입니다. */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(
+	FNGJMongoPlayerNameChecked,
+	bool, bAvailable
+);
+
 /** 숫자 저장 요청이 실패했을 때 상태 코드와 오류 내용을 전달하는 델리게이트입니다. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
 	FNGJMongoRequestFailed,
@@ -59,6 +65,10 @@ public:
 	/** 상위 랭킹과 현재 플레이어의 등수 계산이 완료되었을 때 호출됩니다. */
 	UPROPERTY(BlueprintAssignable, Category = "Mongo API")
 	FNGJMongoRankDataLoaded OnRankDataLoaded;
+
+	/** 닉네임 중복 확인이 완료되었을 때 호출됩니다. */
+	UPROPERTY(BlueprintAssignable, Category = "Mongo API")
+	FNGJMongoPlayerNameChecked OnPlayerNameChecked;
 
 	/** 숫자 저장 요청이 실패했을 때 호출되는 이벤트입니다. */
 	UPROPERTY(BlueprintAssignable, Category = "Mongo API")
@@ -106,6 +116,10 @@ public:
 		int32 MaxRankCount = 10,
 		int32 StageIndex = 0
 	);
+
+	/** 전체 랭킹 데이터에서 동일한 닉네임이 존재하는지 비동기로 확인합니다. */
+	UFUNCTION(BlueprintCallable, Category = "Mongo API")
+	void CheckPlayerNameAvailability(const FString& PlayerName);
 
 private:
 	void RequestRankData(

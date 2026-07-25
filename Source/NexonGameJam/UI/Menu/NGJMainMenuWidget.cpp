@@ -1,25 +1,33 @@
 #include "NGJMainMenuWidget.h"
 
 #include "Components/Button.h"
-#include "Components/CheckBox.h"
+#include "Components/ProgressBar.h"
+#include "Components/Slider.h"
 #include "Subsystem/SoundSubsystem.h"
 
 void UNGJMainMenuWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 
-	if (!ensure(BGMToggle && SFXToggle && ConfirmButton))
+	if (!ensure(BGMBar && BGMSlider && SFXBar && SFXSlider && ConfirmButton))
 	{
 		return;
 	}
 
-	BGMToggle->OnCheckStateChanged.AddUniqueDynamic(
+	BGMSlider->SetMinValue(0.0f);
+	BGMSlider->SetMaxValue(1.0f);
+	BGMSlider->SetStepSize(0.01f);
+	SFXSlider->SetMinValue(0.0f);
+	SFXSlider->SetMaxValue(1.0f);
+	SFXSlider->SetStepSize(0.01f);
+
+	BGMSlider->OnValueChanged.AddUniqueDynamic(
 		this,
-		&ThisClass::HandleBGMToggleChanged
+		&ThisClass::HandleBGMVolumeChanged
 	);
-	SFXToggle->OnCheckStateChanged.AddUniqueDynamic(
+	SFXSlider->OnValueChanged.AddUniqueDynamic(
 		this,
-		&ThisClass::HandleSFXToggleChanged
+		&ThisClass::HandleSFXVolumeChanged
 	);
 	ConfirmButton->OnClicked.AddUniqueDynamic(
 		this,
@@ -31,31 +39,36 @@ void UNGJMainMenuWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 
-	if (!BGMToggle || !SFXToggle)
+	if (!BGMBar || !BGMSlider || !SFXBar || !SFXSlider)
 	{
 		return;
 	}
 
 	const USoundSubsystem& SoundSubsystem = USoundSubsystem::Get(this);
-	BGMToggle->SetIsChecked(SoundSubsystem.IsBGMEnabled());
-	SFXToggle->SetIsChecked(SoundSubsystem.IsSFXEnabled());
+	const float BGMVolume = SoundSubsystem.GetBGMVolume();
+	const float SFXVolume = SoundSubsystem.GetSFXVolume();
+
+	BGMSlider->SetValue(BGMVolume);
+	BGMBar->SetPercent(BGMVolume);
+	SFXSlider->SetValue(SFXVolume);
+	SFXBar->SetPercent(SFXVolume);
 }
 
 void UNGJMainMenuWidget::NativeDestruct()
 {
-	if (BGMToggle)
+	if (BGMSlider)
 	{
-		BGMToggle->OnCheckStateChanged.RemoveDynamic(
+		BGMSlider->OnValueChanged.RemoveDynamic(
 			this,
-			&ThisClass::HandleBGMToggleChanged
+			&ThisClass::HandleBGMVolumeChanged
 		);
 	}
 
-	if (SFXToggle)
+	if (SFXSlider)
 	{
-		SFXToggle->OnCheckStateChanged.RemoveDynamic(
+		SFXSlider->OnValueChanged.RemoveDynamic(
 			this,
-			&ThisClass::HandleSFXToggleChanged
+			&ThisClass::HandleSFXVolumeChanged
 		);
 	}
 
@@ -70,14 +83,26 @@ void UNGJMainMenuWidget::NativeDestruct()
 	Super::NativeDestruct();
 }
 
-void UNGJMainMenuWidget::HandleBGMToggleChanged(const bool bIsChecked)
+void UNGJMainMenuWidget::HandleBGMVolumeChanged(const float Value)
 {
-	USoundSubsystem::Get(this).SetBGMEnabled(bIsChecked);
+	const float ClampedValue = FMath::Clamp(Value, 0.0f, 1.0f);
+	USoundSubsystem::Get(this).SetBGMVolume(ClampedValue);
+
+	if (BGMBar)
+	{
+		BGMBar->SetPercent(ClampedValue);
+	}
 }
 
-void UNGJMainMenuWidget::HandleSFXToggleChanged(const bool bIsChecked)
+void UNGJMainMenuWidget::HandleSFXVolumeChanged(const float Value)
 {
-	USoundSubsystem::Get(this).SetSFXEnabled(bIsChecked);
+	const float ClampedValue = FMath::Clamp(Value, 0.0f, 1.0f);
+	USoundSubsystem::Get(this).SetSFXVolume(ClampedValue);
+
+	if (SFXBar)
+	{
+		SFXBar->SetPercent(ClampedValue);
+	}
 }
 
 void UNGJMainMenuWidget::HandleConfirmButtonClicked()

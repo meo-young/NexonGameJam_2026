@@ -1,10 +1,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Data/Stage/NGJPlayMode.h"
 #include "Engine/DataTable.h"
 #include "NGJStageSelectData.generated.h"
 
-class UTexture2D;
 class UWorld;
 
 /** 스테이지 선택 화면에서 사용하는 카테고리입니다. */
@@ -29,6 +29,10 @@ struct NEXONGAMEJAM_API FNGJStageSelectData : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "스테이지")
 	ENGJStageCategory Category = ENGJStageCategory::Normal;
 
+	/** Gameplay rules used by the selected entry. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Stage")
+	ENGJPlayMode PlayMode = ENGJPlayMode::Normal;
+
 	/** 카드 상단에 표시할 스테이지 이름입니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "스테이지")
 	FText StageName;
@@ -36,14 +40,6 @@ struct NEXONGAMEJAM_API FNGJStageSelectData : public FTableRowBase
 	/** 스테이지 이름 아래에 표시할 간단한 설명입니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "스테이지", meta = (MultiLine = "true"))
 	FText Description;
-
-	/** 원형 영역에 표시할 등수 또는 기록 문구입니다. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "스테이지")
-	FText RankText = FText::FromString(TEXT("등수"));
-
-	/** 카드 오른쪽에 표시할 스테이지 미리보기 이미지입니다. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "스테이지")
-	TSoftObjectPtr<UTexture2D> Thumbnail;
 
 	/** 카드를 선택했을 때 이동할 스테이지 레벨입니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "스테이지")

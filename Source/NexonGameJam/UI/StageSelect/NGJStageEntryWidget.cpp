@@ -1,7 +1,6 @@
 #include "NGJStageEntryWidget.h"
 
 #include "Components/Button.h"
-#include "Components/Image.h"
 #include "Components/TextBlock.h"
 
 void UNGJStageEntryWidget::NativeOnInitialized()
@@ -10,9 +9,7 @@ void UNGJStageEntryWidget::NativeOnInitialized()
 
 	if (!ensure(StageSelectButton
 		&& StageNameText
-		&& StageDescriptionText
-		&& StageRankText
-		&& StageThumbnailImage))
+		&& StageDescriptionText))
 	{
 		return;
 	}
@@ -43,16 +40,6 @@ void UNGJStageEntryWidget::ConfigureEntry(const FNGJStageSelectData& StageData)
 	if (StageDescriptionText)
 	{
 		StageDescriptionText->SetText(StageData.Description);
-	}
-
-	if (StageRankText)
-	{
-		StageRankText->SetText(StageData.RankText);
-	}
-
-	if (StageThumbnailImage)
-	{
-		StageThumbnailImage->SetBrushFromSoftTexture(StageData.Thumbnail, false);
 	}
 
 	if (StageSelectButton)

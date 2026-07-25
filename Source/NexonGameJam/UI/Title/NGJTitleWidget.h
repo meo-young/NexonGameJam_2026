@@ -7,6 +7,8 @@
 class UButton;
 class UWorld;
 class UNGJDescriptionWidget;
+class UNGJMainMenuWidget;
+class UNGJNameWidget;
 class FReply;
 struct FGeometry;
 struct FPointerEvent;
@@ -40,9 +42,20 @@ protected:
 	UFUNCTION()
 	void HandleStartButtonClicked();
 
+	UFUNCTION()
+	void HandlePlayerNameConfirmed(FString PlayerName);
+
 	/** 게임 설명 위젯을 화면 최상단에 표시합니다. */
 	UFUNCTION()
 	void HandleDescriptionButtonClicked();
+
+	/** 사운드 설정 위젯을 화면 최상단에 표시합니다. */
+	UFUNCTION()
+	void HandleSettingButtonClicked();
+
+	/** 설정 위젯이 닫히면 타이틀 화면의 입력 포커스를 복구합니다. */
+	UFUNCTION()
+	void HandleSettingsConfirmed();
 
 	/** 실행 중인 게임을 종료합니다. */
 	UFUNCTION()
@@ -81,9 +94,16 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "타이틀|레벨")
 	TSoftObjectPtr<UWorld> StageSelectLevel;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Title|UI")
+	TSubclassOf<UNGJNameWidget> NameWidgetClass;
+
 	/** 게임 설명 버튼으로 생성할 위젯 클래스입니다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "타이틀|UI")
 	TSubclassOf<UNGJDescriptionWidget> DescriptionWidgetClass;
+
+	/** 설정 버튼으로 생성할 메인 메뉴 위젯 클래스입니다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "타이틀|UI")
+	TSubclassOf<UNGJMainMenuWidget> MainMenuWidgetClass;
 
 	/** 검정 화면으로 변하는 Fade Out 시간입니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "타이틀|화면 전환", meta = (ClampMin = "0.0"))
@@ -117,8 +137,19 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UButton> ExitButton;
 
+	/** 사운드 설정 화면을 여는 버튼입니다. */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UButton> SettingButton;
+
 private:
 	/** 현재 화면에 표시 중인 게임 설명 위젯입니다. */
 	UPROPERTY(Transient)
 	TObjectPtr<UNGJDescriptionWidget> DescriptionWidgetInstance;
+
+	/** 현재 화면에 표시 중인 사운드 설정 위젯입니다. */
+	UPROPERTY(Transient)
+	TObjectPtr<UNGJMainMenuWidget> MainMenuWidgetInstance;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UNGJNameWidget> NameWidgetInstance;
 };

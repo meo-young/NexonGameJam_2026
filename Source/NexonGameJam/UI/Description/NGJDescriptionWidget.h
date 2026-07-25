@@ -31,11 +31,25 @@ protected:
 	UFUNCTION()
 	void HandleBackButtonClicked();
 
+	UFUNCTION()
+	void HandleBackButtonHovered();
+
+	UFUNCTION()
+	void HandleBackButtonUnhovered();
+
+	void ApplyBackButtonScale(bool bHovered);
+
 
 // ─────────────────────────────────────────────────────────────
 // Widget Variable
 // ─────────────────────────────────────────────────────────────
 protected:
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "설명|버튼 연출", meta = (ClampMin = "0.0"))
+	float NormalBackButtonScale = 0.9f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "설명|버튼 연출", meta = (ClampMin = "0.0"))
+	float HoveredBackButtonScale = 1.0f;
+
 	/** 현재 설명 위젯을 닫는 뒤로가기 버튼입니다. */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UButton> BackButton;

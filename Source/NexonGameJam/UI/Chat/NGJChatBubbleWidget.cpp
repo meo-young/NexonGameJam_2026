@@ -1,17 +1,21 @@
 #include "NGJChatBubbleWidget.h"
 
 #include "Blueprint/WidgetTree.h"
+#include "Components/AudioComponent.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/Image.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
+#include "Components/RichTextBlock.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
+#include "Components/TextWidgetTypes.h"
 #include "Engine/World.h"
 #include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Rendering/SlateRenderer.h"
+#include "Subsystem/SoundSubsystem.h"
 #include "TimerManager.h"
 
 namespace
@@ -23,6 +27,19 @@ namespace
 			|| (CodePoint >= 0x3130 && CodePoint <= 0x318F)
 			|| (CodePoint >= 0xA960 && CodePoint <= 0xA97F)
 			|| (CodePoint >= 0xD7B0 && CodePoint <= 0xD7FF);
+	}
+
+	bool IsAnswerComparableCharacter(const TCHAR Character)
+	{
+		const uint32 CodePoint = static_cast<uint32>(Character);
+		const bool bIsHangul =
+			(CodePoint >= 0x1100 && CodePoint <= 0x11FF)
+			|| (CodePoint >= 0x3130 && CodePoint <= 0x318F)
+			|| (CodePoint >= 0xAC00 && CodePoint <= 0xD7A3)
+			|| (CodePoint >= 0xA960 && CodePoint <= 0xA97F)
+			|| (CodePoint >= 0xD7B0 && CodePoint <= 0xD7FF);
+
+		return FChar::IsAlnum(Character) || bIsHangul;
 	}
 
 	float EstimateJamoLineWidth(const FString& Line, const float FontSize)
@@ -218,10 +235,19 @@ void UNGJChatBubbleWidget::NativeDestruct()
 	Super::NativeDestruct();
 }
 
-void UNGJChatBubbleWidget::ConfigureMessage(const FNGJChatMessage& InMessage, const float InTypingInterval)
+void UNGJChatBubbleWidget::ConfigureMessage(
+	const FNGJChatMessage& InMessage,
+	const float InTypingInterval,
+	const FString& InAnswerWord
+)
 {
 	CurrentSpeaker = InMessage.Speaker;
 	FullMessage = InMessage.Text.ToString();
+	HighlightAnswerWord = CurrentSpeaker == ENGJChatSpeaker::AI
+		? InAnswerWord.TrimStartAndEnd()
+		: FString();
+	AnswerHighlightStartIndex = INDEX_NONE;
+	AnswerHighlightLength = 0;
 	CurrentCharacterIndex = 0;
 	TypingInterval = FMath::Max(0.0f, InTypingInterval);
 
@@ -230,8 +256,9 @@ void UNGJChatBubbleWidget::ConfigureMessage(const FNGJChatMessage& InMessage, co
 
 	if (MessageText)
 	{
-		MessageText->SetText(FText::GetEmpty());
-		MessageText->SetAutoWrapText(true);
+		SetMessageText(FString(), false);
+		MessageText->SetAutoWrapText(false);
+		MessageText->SetWrapTextAt(0.0f);
 	}
 
 	UpdateBubbleWidth();
@@ -313,8 +340,9 @@ void UNGJChatBubbleWidget::BuildBubbleBackground()
 	{
 		TextSlot->SetPadding(BubbleTextPadding);
 		TextSlot->SetHorizontalAlignment(HAlign_Fill);
-		TextSlot->SetVerticalAlignment(VAlign_Center);
+		TextSlot->SetVerticalAlignment(VAlign_Top);
 	}
+	MessageText->SetClipping(EWidgetClipping::ClipToBounds);
 
 	BubbleSizeBox->SetContent(BubbleOverlay);
 	ApplySpeakerStyle();
@@ -341,6 +369,155 @@ void UNGJChatBubbleWidget::ApplySpeakerStyle()
 	}
 }
 
+FSlateFontInfo UNGJChatBubbleWidget::GetMessageFont() const
+{
+	if (const UTextBlock* TextBlock = Cast<UTextBlock>(MessageText))
+	{
+		return TextBlock->GetFont();
+	}
+
+	if (const URichTextBlock* RichTextBlock = Cast<URichTextBlock>(MessageText))
+	{
+		return RichTextBlock->GetCurrentDefaultTextStyle().Font;
+	}
+
+	return FSlateFontInfo();
+}
+
+void UNGJChatBubbleWidget::SetMessageText(
+	const FString& PlainText,
+	const bool bApplyAnswerStyle
+)
+{
+	if (UTextBlock* TextBlock = Cast<UTextBlock>(MessageText))
+	{
+		TextBlock->SetText(FText::FromString(PlainText));
+		return;
+	}
+
+	if (URichTextBlock* RichTextBlock = Cast<URichTextBlock>(MessageText))
+	{
+		const FString DisplayText = bApplyAnswerStyle
+			? BuildHighlightedRichText(PlainText)
+			: EscapeRichText(PlainText);
+		RichTextBlock->SetText(FText::FromString(DisplayText));
+	}
+}
+
+void UNGJChatBubbleWidget::SetMessageMinDesiredWidth(
+	const float MinDesiredWidth
+)
+{
+	if (UTextBlock* TextBlock = Cast<UTextBlock>(MessageText))
+	{
+		TextBlock->SetMinDesiredWidth(MinDesiredWidth);
+	}
+	else if (URichTextBlock* RichTextBlock = Cast<URichTextBlock>(MessageText))
+	{
+		RichTextBlock->SetMinDesiredWidth(MinDesiredWidth);
+	}
+}
+
+FString UNGJChatBubbleWidget::EscapeRichText(const FString& Text) const
+{
+	FString EscapedText = Text;
+	EscapedText.ReplaceInline(TEXT("&"), TEXT("&amp;"));
+	EscapedText.ReplaceInline(TEXT("<"), TEXT("&lt;"));
+	EscapedText.ReplaceInline(TEXT(">"), TEXT("&gt;"));
+	return EscapedText;
+}
+
+bool UNGJChatBubbleWidget::FindAnswerRange(
+	const FString& SourceText,
+	const FString& AnswerWord,
+	int32& OutStartIndex,
+	int32& OutLength
+) const
+{
+	FString NormalizedSource;
+	FString NormalizedAnswer;
+	TArray<int32> SourceCharacterIndices;
+	NormalizedSource.Reserve(SourceText.Len());
+	NormalizedAnswer.Reserve(AnswerWord.Len());
+	SourceCharacterIndices.Reserve(SourceText.Len());
+
+	for (int32 Index = 0; Index < SourceText.Len(); ++Index)
+	{
+		const TCHAR Character = SourceText[Index];
+		if (IsAnswerComparableCharacter(Character))
+		{
+			NormalizedSource.AppendChar(FChar::ToLower(Character));
+			SourceCharacterIndices.Add(Index);
+		}
+	}
+
+	for (const TCHAR Character : AnswerWord)
+	{
+		if (IsAnswerComparableCharacter(Character))
+		{
+			NormalizedAnswer.AppendChar(FChar::ToLower(Character));
+		}
+	}
+
+	if (NormalizedAnswer.IsEmpty()
+		|| NormalizedSource.Len() < NormalizedAnswer.Len())
+	{
+		return false;
+	}
+
+	const int32 NormalizedMatchIndex = NormalizedSource.Find(
+		NormalizedAnswer,
+		ESearchCase::CaseSensitive
+	);
+	if (NormalizedMatchIndex == INDEX_NONE)
+	{
+		return false;
+	}
+
+	const int32 NormalizedEndIndex =
+		NormalizedMatchIndex + NormalizedAnswer.Len() - 1;
+	if (!SourceCharacterIndices.IsValidIndex(NormalizedMatchIndex)
+		|| !SourceCharacterIndices.IsValidIndex(NormalizedEndIndex))
+	{
+		return false;
+	}
+
+	OutStartIndex = SourceCharacterIndices[NormalizedMatchIndex];
+	const int32 OriginalEndIndex =
+		SourceCharacterIndices[NormalizedEndIndex];
+	OutLength = OriginalEndIndex - OutStartIndex + 1;
+	return OutLength > 0;
+}
+
+FString UNGJChatBubbleWidget::BuildHighlightedRichText(
+	const FString& SourceText
+) const
+{
+	if (AnswerHighlightStartIndex == INDEX_NONE
+		|| AnswerHighlightLength <= 0
+		|| SourceText.Len()
+			< AnswerHighlightStartIndex + AnswerHighlightLength)
+	{
+		return EscapeRichText(SourceText);
+	}
+
+	const FString BeforeAnswer =
+		SourceText.Left(AnswerHighlightStartIndex);
+	const FString AnswerText = SourceText.Mid(
+		AnswerHighlightStartIndex,
+		AnswerHighlightLength
+	);
+	const FString AfterAnswer = SourceText.Mid(
+		AnswerHighlightStartIndex + AnswerHighlightLength
+	);
+
+	return EscapeRichText(BeforeAnswer)
+		+ TEXT("<Answer>")
+		+ EscapeRichText(AnswerText)
+		+ TEXT("</>")
+		+ EscapeRichText(AfterAnswer);
+}
+
 void UNGJChatBubbleWidget::UpdateBubbleWidth()
 {
 	if (!MessageText)
@@ -355,9 +532,14 @@ void UNGJChatBubbleWidget::UpdateBubbleWidth()
 	);
 	const float MaxTextWidth = FMath::Max(
 		1.0f,
-		SafeMaxBubbleWidth - EffectiveHorizontalPadding
+		SafeMaxBubbleWidth
+			- EffectiveHorizontalPadding
+			- TextWidthSafetyMargin
+			- TextMeasurementPadding
 	);
 	bool bPreWrapped = false;
+	const bool bUsesRichText = Cast<URichTextBlock>(MessageText) != nullptr;
+	FString LayoutMessage = FullMessage;
 
 	MessageText->SetAutoWrapText(false);
 	MessageText->SetWrapTextAt(0.0f);
@@ -367,20 +549,81 @@ void UNGJChatBubbleWidget::UpdateBubbleWidth()
 		const TSharedRef<FSlateFontMeasure> FontMeasure =
 			FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
 
-		FullMessage = PreWrapMessage(
+		LayoutMessage = PreWrapMessage(
 			FullMessage,
 			*FontMeasure,
-			MessageText->GetFont(),
+			GetMessageFont(),
 			MaxTextWidth,
 			bPreWrapped
 		);
 	}
 
-	MessageText->SetText(FText::GetEmpty());
-	MessageText->SetAutoWrapText(false);
-	MessageText->SetWrapTextAt(0.0f);
+	// 일반 TextBlock은 기존처럼 계산된 줄바꿈을 문자열에 반영합니다.
+	// RichTextBlock은 Answer 태그까지 포함한 실제 Slate 레이아웃이 직접
+	// 줄바꿈하도록 원문을 유지해야 글자가 말풍선 밖으로 밀리지 않습니다.
+	if (!bUsesRichText)
+	{
+		FullMessage = LayoutMessage;
+	}
+
+	if (!HighlightAnswerWord.IsEmpty())
+	{
+		FindAnswerRange(
+			FullMessage,
+			HighlightAnswerWord,
+			AnswerHighlightStartIndex,
+			AnswerHighlightLength
+		);
+	}
+
+	SetMessageText(FullMessage, false);
+	MessageText->SetAutoWrapText(bUsesRichText);
+	MessageText->SetWrapTextAt(bUsesRichText ? MaxTextWidth : 0.0f);
 	ApplySpeakerStyle();
-	UpdateBubbleWidthForVisibleText(FString());
+
+	if (BubbleSizeBox)
+	{
+		int32 WrappedLineCount = 1;
+		for (const TCHAR Character : LayoutMessage)
+		{
+			if (Character == TEXT('\n'))
+			{
+				++WrappedLineCount;
+			}
+		}
+
+		float FontLineHeight = GetMessageFont().Size;
+		if (FSlateApplication::IsInitialized())
+		{
+			const TSharedRef<FSlateFontMeasure> FontMeasure =
+				FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+			FontLineHeight = FMath::Max(
+				FontLineHeight,
+				static_cast<float>(
+					FontMeasure->GetMaxCharacterHeight(GetMessageFont())
+				)
+			);
+		}
+
+		const float TextHeight =
+			WrappedLineCount
+			* FontLineHeight
+			* BubbleLineHeightScale
+			+ BubbleTextPadding.Top
+			+ BubbleTextPadding.Bottom;
+		const float DesiredBubbleHeight = FMath::Max(
+			TextHeight + BubbleVerticalSafetyMargin,
+			MinBubbleHeight
+		);
+
+		BubbleSizeBox->SetMinDesiredHeight(DesiredBubbleHeight);
+		BubbleSizeBox->SetHeightOverride(DesiredBubbleHeight);
+	}
+
+	SetMessageText(FString(), false);
+	UpdateBubbleWidthForVisibleText(
+		bGrowBubbleDuringTyping ? FString() : FullMessage
+	);
 
 	UE_LOG(
 		LogTemp,
@@ -407,7 +650,10 @@ void UNGJChatBubbleWidget::UpdateBubbleWidthForVisibleText(
 	);
 	const float MaxTextWidth = FMath::Max(
 		1.0f,
-		SafeMaxBubbleWidth - EffectiveHorizontalPadding
+		SafeMaxBubbleWidth
+			- EffectiveHorizontalPadding
+			- TextWidthSafetyMargin
+			- TextMeasurementPadding
 	);
 	float MeasuredTextWidth = 0.0f;
 
@@ -425,7 +671,7 @@ void UNGJChatBubbleWidget::UpdateBubbleWidthForVisibleText(
 				MeasureChatLine(
 					MessageLine,
 					*FontMeasure,
-					MessageText->GetFont()
+					GetMessageFont()
 				)
 			);
 		}
@@ -443,20 +689,31 @@ void UNGJChatBubbleWidget::UpdateBubbleWidthForVisibleText(
 			LongestLineLength = FMath::Max(LongestLineLength, MessageLine.Len());
 		}
 
-		MeasuredTextWidth = LongestLineLength * MessageText->GetFont().Size;
+		MeasuredTextWidth = LongestLineLength * GetMessageFont().Size;
 	}
 
 	const float DesiredTextWidth = FMath::Min(
 		MaxTextWidth,
-		FMath::Max(1.0f, MeasuredTextWidth + 4.0f)
+		FMath::Max(
+			1.0f,
+			MeasuredTextWidth + TextMeasurementPadding
+		)
 	);
 	const float DesiredBubbleWidth = FMath::Clamp(
 		DesiredTextWidth + EffectiveHorizontalPadding,
 		MinBubbleWidth,
 		SafeMaxBubbleWidth
 	);
+	const bool bUseNativeRichTextWrap =
+		Cast<URichTextBlock>(MessageText) != nullptr
+		&& DesiredTextWidth >= MaxTextWidth - KINDA_SMALL_NUMBER;
 
-	MessageText->SetMinDesiredWidth(DesiredTextWidth);
+	MessageText->SetAutoWrapText(bUseNativeRichTextWrap);
+	MessageText->SetWrapTextAt(
+		bUseNativeRichTextWrap ? MaxTextWidth : 0.0f
+	);
+
+	SetMessageMinDesiredWidth(DesiredTextWidth);
 
 	if (BubbleSizeBox)
 	{
@@ -475,6 +732,9 @@ void UNGJChatBubbleWidget::StartTyping()
 		FinishTyping();
 		return;
 	}
+
+	TypingAudioComponent =
+		USoundSubsystem::Get(this).PlaySFXByName(TEXT("Typing"));
 
 	TypeNextCharacter();
 
@@ -496,6 +756,12 @@ void UNGJChatBubbleWidget::StopTyping()
 	{
 		World->GetTimerManager().ClearTimer(TypingTimerHandle);
 	}
+
+	if (IsValid(TypingAudioComponent))
+	{
+		TypingAudioComponent->Stop();
+		TypingAudioComponent = nullptr;
+	}
 }
 
 void UNGJChatBubbleWidget::TypeNextCharacter()
@@ -508,8 +774,11 @@ void UNGJChatBubbleWidget::TypeNextCharacter()
 
 	CurrentCharacterIndex = FMath::Min(CurrentCharacterIndex + 1, FullMessage.Len());
 	const FString VisibleText = FullMessage.Left(CurrentCharacterIndex);
-	MessageText->SetText(FText::FromString(VisibleText));
-	UpdateBubbleWidthForVisibleText(VisibleText);
+	SetMessageText(VisibleText, true);
+	if (bGrowBubbleDuringTyping)
+	{
+		UpdateBubbleWidthForVisibleText(VisibleText);
+	}
 	OnTypingUpdated.Broadcast();
 
 	if (CurrentCharacterIndex >= FullMessage.Len())
@@ -525,7 +794,7 @@ void UNGJChatBubbleWidget::FinishTyping()
 
 	if (MessageText)
 	{
-		MessageText->SetText(FText::FromString(FullMessage));
+		SetMessageText(FullMessage, true);
 		UpdateBubbleWidthForVisibleText(FullMessage);
 	}
 

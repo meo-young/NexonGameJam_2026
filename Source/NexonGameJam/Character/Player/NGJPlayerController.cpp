@@ -1,23 +1,28 @@
 #include "NGJPlayerController.h"
 
+#include "Camera/NGJPlayerCameraManager.h"
 #include "Containers/Ticker.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Kismet/GameplayStatics.h"
+#include "Subsystem/PlayerProfileSubsystem.h"
 #include "Subsystem/SoundSubsystem.h"
 #include "Subsystem/StageSubsystem.h"
 #include "UI/Chat/NGJChatWidget.h"
-#include "UI/Name/NGJNameWidget.h"
+#include "UI/Menu/NGJExitWidget.h"
 #include "UI/Rank/NGJRankStatusWidget.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Widgets/SViewport.h"
 
 ANGJPlayerController::ANGJPlayerController()
 {
-	static ConstructorHelpers::FClassFinder<UNGJNameWidget> NameWidgetFinder(
-		TEXT("/Game/_Nexon/Blueprint/UI/WBP_Name")
+	PlayerCameraManagerClass = ANGJPlayerCameraManager::StaticClass();
+
+	static ConstructorHelpers::FClassFinder<UNGJExitWidget> ExitWidgetFinder(
+		TEXT("/Game/_Nexon/Blueprint/UI/WBP_Exit")
 	);
-	if (NameWidgetFinder.Succeeded())
+	if (ExitWidgetFinder.Succeeded())
 	{
-		NameWidgetClass = NameWidgetFinder.Class;
+		ExitWidgetClass = ExitWidgetFinder.Class;
 	}
 
 	static ConstructorHelpers::FClassFinder<UNGJRankStatusWidget> RankStatusWidgetFinder(
@@ -29,13 +34,69 @@ ANGJPlayerController::ANGJPlayerController()
 	}
 }
 
+void ANGJPlayerController::ShowExitWidget()
+{
+	if (IsValid(ExitWidgetInstance) || IsValid(RankStatusWidgetInstance))
+	{
+		return;
+	}
+
+	if (!ensureMsgf(
+		ExitWidgetClass,
+		TEXT("PlayerController의 ExitWidgetClass가 설정되지 않았습니다.")
+	))
+	{
+		return;
+	}
+
+	ExitWidgetInstance = CreateWidget<UNGJExitWidget>(this, ExitWidgetClass);
+	if (!ensure(ExitWidgetInstance))
+	{
+		return;
+	}
+
+	ExitWidgetInstance->OnExitCancelled.AddUniqueDynamic(
+		this,
+		&ThisClass::HandleExitCancelled
+	);
+	ExitWidgetInstance->AddToViewport(200);
+	UGameplayStatics::SetGamePaused(this, true);
+
+	FInputModeUIOnly InputMode;
+	InputMode.SetWidgetToFocus(ExitWidgetInstance->TakeWidget());
+	InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	SetInputMode(InputMode);
+	SetShowMouseCursor(true);
+}
+
+void ANGJPlayerController::HandleExitCancelled()
+{
+	if (ExitWidgetInstance)
+	{
+		ExitWidgetInstance->OnExitCancelled.RemoveDynamic(
+			this,
+			&ThisClass::HandleExitCancelled
+		);
+		ExitWidgetInstance = nullptr;
+	}
+
+	UGameplayStatics::SetGamePaused(this, false);
+	ApplyChatInputMode();
+	ScheduleChatFocusRestore();
+}
+
 void ANGJPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
 
+	const UStageSubsystem& StageSubsystem = UStageSubsystem::Get(this);
+	const bool bIsEndlessMode =
+		StageSubsystem.GetCurrentPlayMode() == ENGJPlayMode::Endless;
 	const int32 StageNumber =
-		UStageSubsystem::Get(this).GetCurrentStageIndex() + 1;
-	const FName StageBGMName(*FString::Printf(TEXT("S%dBGM"), StageNumber));
+		StageSubsystem.GetCurrentStageIndex() + 1;
+	const FName StageBGMName = bIsEndlessMode
+		? FName(TEXT("Endless"))
+		: FName(*FString::Printf(TEXT("S%dBGM"), StageNumber));
 	USoundSubsystem::Get(this).PlayBGMByName(StageBGMName);
 
 	ChatWidgetInstance = CreateWidgetInstance<UNGJChatWidget>(ChatWidgetClass);
@@ -44,14 +105,24 @@ void ANGJPlayerController::BeginPlay()
 		return;
 	}
 
-	ChatWidgetInstance->OnCorrectAnswerFound.AddUniqueDynamic(
-		this,
-		&ThisClass::HandleCorrectAnswerFound
-	);
-	ChatWidgetInstance->OnHPDepleted.AddUniqueDynamic(
-		this,
-		&ThisClass::HandleChatHPDepleted
-	);
+	if (bIsEndlessMode)
+	{
+		ChatWidgetInstance->OnEndlessModeFinished.AddUniqueDynamic(
+			this,
+			&ThisClass::HandleEndlessModeFinished
+		);
+	}
+	else
+	{
+		ChatWidgetInstance->OnCorrectAnswerFound.AddUniqueDynamic(
+			this,
+			&ThisClass::HandleCorrectAnswerFound
+		);
+		ChatWidgetInstance->OnStageTimedOut.AddUniqueDynamic(
+			this,
+			&ThisClass::HandleChatStageTimedOut
+		);
+	}
 
 	ApplyChatInputMode();
 	ChatWidgetInstance->FocusChatInput();
@@ -71,25 +142,59 @@ void ANGJPlayerController::BeginPlay()
 	}
 }
 
+void ANGJPlayerController::SetupInputComponent()
+{
+	Super::SetupInputComponent();
+
+	if (InputComponent)
+	{
+		FInputKeyBinding& EscapeBinding = InputComponent->BindKey(
+			EKeys::Escape,
+			IE_Pressed,
+			this,
+			&ThisClass::HandleEscapePressed
+		);
+		EscapeBinding.bExecuteWhenPaused = true;
+	}
+}
+
+void ANGJPlayerController::HandleEscapePressed()
+{
+	if (!IsValid(ExitWidgetInstance))
+	{
+		ShowExitWidget();
+		return;
+	}
+
+	UNGJExitWidget* WidgetToClose = ExitWidgetInstance;
+	HandleExitCancelled();
+	WidgetToClose->RemoveFromParent();
+}
+
 void ANGJPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (ExitWidgetInstance)
+	{
+		ExitWidgetInstance->OnExitCancelled.RemoveDynamic(
+			this,
+			&ThisClass::HandleExitCancelled
+		);
+		ExitWidgetInstance = nullptr;
+	}
+
 	if (ChatWidgetInstance)
 	{
 		ChatWidgetInstance->OnCorrectAnswerFound.RemoveDynamic(
 			this,
 			&ThisClass::HandleCorrectAnswerFound
 		);
-		ChatWidgetInstance->OnHPDepleted.RemoveDynamic(
+		ChatWidgetInstance->OnStageTimedOut.RemoveDynamic(
 			this,
-			&ThisClass::HandleChatHPDepleted
+			&ThisClass::HandleChatStageTimedOut
 		);
-	}
-
-	if (NameWidgetInstance)
-	{
-		NameWidgetInstance->OnPlayerNameConfirmed.RemoveDynamic(
+		ChatWidgetInstance->OnEndlessModeFinished.RemoveDynamic(
 			this,
-			&ThisClass::HandlePlayerNameConfirmed
+			&ThisClass::HandleEndlessModeFinished
 		);
 	}
 
@@ -123,17 +228,17 @@ void ANGJPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void ANGJPlayerController::HandleCorrectAnswerFound(
 	const FString AnswerWord,
-	const int32 AttemptCount
+	const int32 Score
 )
 {
 	UE_LOG(
 		LogTemp,
 		Log,
-		TEXT("정답 단어 '%s'를 AI가 말했습니다. 시도 횟수: %d"),
+		TEXT("정답 단어 '%s'를 AI가 말했습니다. 점수: %d"),
 		*AnswerWord,
-		AttemptCount
+		Score
 	);
-	PendingAttemptCount = FMath::Max(AttemptCount, 1);
+	PendingScore = FMath::Max(0, Score);
 
 	if (ChatWidgetInstance)
 	{
@@ -141,40 +246,31 @@ void ANGJPlayerController::HandleCorrectAnswerFound(
 			this,
 			&ThisClass::HandleCorrectAnswerFound
 		);
-		ChatWidgetInstance->OnHPDepleted.RemoveDynamic(
+		ChatWidgetInstance->OnStageTimedOut.RemoveDynamic(
 			this,
-			&ThisClass::HandleChatHPDepleted
+			&ThisClass::HandleChatStageTimedOut
+		);
+		ChatWidgetInstance->OnEndlessModeFinished.RemoveDynamic(
+			this,
+			&ThisClass::HandleEndlessModeFinished
 		);
 	}
 
 	ApplyChatInputMode();
 
-	if (!ensureMsgf(
-		NameWidgetClass,
-		TEXT("PlayerController의 NameWidgetClass가 설정되지 않았습니다.")
-	))
-	{
-		return;
-	}
-
-	NameWidgetInstance = CreateWidgetInstance<UNGJNameWidget>(
-		NameWidgetClass,
-		100
-	);
-	if (!NameWidgetInstance)
-	{
-		return;
-	}
-
-	NameWidgetInstance->OnPlayerNameConfirmed.AddUniqueDynamic(
-		this,
-		&ThisClass::HandlePlayerNameConfirmed
+	const UPlayerProfileSubsystem& PlayerProfileSubsystem =
+		UPlayerProfileSubsystem::Get(this);
+	ShowRankStatusWidget(
+		PlayerProfileSubsystem.HasPlayerName()
+			? PlayerProfileSubsystem.GetPlayerName()
+			: TEXT("플레이어"),
+		ENGJRankStatus::Win
 	);
 }
 
-void ANGJPlayerController::HandleChatHPDepleted(const int32 AttemptCount)
+void ANGJPlayerController::HandleChatStageTimedOut(const int32 Score)
 {
-	PendingAttemptCount = FMath::Max(AttemptCount, 1);
+	PendingScore = FMath::Max(0, Score);
 
 	if (ChatWidgetInstance)
 	{
@@ -182,32 +278,60 @@ void ANGJPlayerController::HandleChatHPDepleted(const int32 AttemptCount)
 			this,
 			&ThisClass::HandleCorrectAnswerFound
 		);
-		ChatWidgetInstance->OnHPDepleted.RemoveDynamic(
+		ChatWidgetInstance->OnStageTimedOut.RemoveDynamic(
 			this,
-			&ThisClass::HandleChatHPDepleted
+			&ThisClass::HandleChatStageTimedOut
+		);
+		ChatWidgetInstance->OnEndlessModeFinished.RemoveDynamic(
+			this,
+			&ThisClass::HandleEndlessModeFinished
 		);
 	}
 
 	ApplyChatInputMode();
+	const UPlayerProfileSubsystem& PlayerProfileSubsystem =
+		UPlayerProfileSubsystem::Get(this);
 	ShowRankStatusWidget(
-		TEXT("플레이어"),
+		PlayerProfileSubsystem.HasPlayerName()
+			? PlayerProfileSubsystem.GetPlayerName()
+			: TEXT("플레이어"),
 		ENGJRankStatus::Lose,
 		false
 	);
 }
 
-void ANGJPlayerController::HandlePlayerNameConfirmed(FString PlayerName)
+void ANGJPlayerController::HandleEndlessModeFinished(
+	const int32 TotalScore
+)
 {
-	if (NameWidgetInstance)
+	PendingScore = FMath::Max(0, TotalScore);
+
+	if (ChatWidgetInstance)
 	{
-		NameWidgetInstance->OnPlayerNameConfirmed.RemoveDynamic(
+		ChatWidgetInstance->OnCorrectAnswerFound.RemoveDynamic(
 			this,
-			&ThisClass::HandlePlayerNameConfirmed
+			&ThisClass::HandleCorrectAnswerFound
 		);
-		NameWidgetInstance = nullptr;
+		ChatWidgetInstance->OnStageTimedOut.RemoveDynamic(
+			this,
+			&ThisClass::HandleChatStageTimedOut
+		);
+		ChatWidgetInstance->OnEndlessModeFinished.RemoveDynamic(
+			this,
+			&ThisClass::HandleEndlessModeFinished
+		);
 	}
 
-	ShowRankStatusWidget(PlayerName, ENGJRankStatus::Win);
+	ApplyChatInputMode();
+	const UPlayerProfileSubsystem& PlayerProfileSubsystem =
+		UPlayerProfileSubsystem::Get(this);
+	ShowRankStatusWidget(
+		PlayerProfileSubsystem.HasPlayerName()
+			? PlayerProfileSubsystem.GetPlayerName()
+			: TEXT("Player"),
+		ENGJRankStatus::Win,
+		true
+	);
 }
 
 void ANGJPlayerController::ShowRankStatusWidget(
@@ -239,7 +363,7 @@ void ANGJPlayerController::ShowRankStatusWidget(
 	);
 	RankStatusWidgetInstance->SetCurrentPlayerData(
 		PlayerName,
-		PendingAttemptCount,
+		PendingScore,
 		UStageSubsystem::Get(this).GetCurrentStageIndex()
 	);
 	RankStatusWidgetInstance->AddToViewport(100);

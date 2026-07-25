@@ -20,21 +20,45 @@ struct NEXONGAMEJAM_API FNGJStageChatData : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "스테이지", meta = (ClampMin = "0"))
 	int32 StageIndex = 0;
 
+	/** 스테이지의 제한시간입니다.. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "스테이지", meta = (ClampMin = "0"))
+	int32 TimeLimit = 30;
+
+	/** AI가 오답을 말했을 때 제한 시간에서 차감할 초입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "스테이지|타이머", meta = (ClampMin = "0"))
+	int32 IncorrectAnswerTimePenalty = 5;
+
 	/** 플레이어가 AI에게 말하게 해야 하는 해당 스테이지의 정답 단어입니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "스테이지")
 	FString AnswerWord;
 
-	/** 해당 스테이지의 채팅 화면에 표시할 배경 이미지입니다. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "스테이지")
-	TSoftObjectPtr<UTexture2D> BackgroundImage;
+	/** 해당 스테이지 상대 캐릭터의 성격과 말투를 지정하는 OpenAI 추가 지침입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화|AI", meta = (MultiLine = true))
+	FString AICharacterInstructions;
 
-	/** AI가 정답을 말한 뒤 후속 대화와 함께 표시할 성공 배경 이미지입니다. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "스테이지|결과")
-	TSoftObjectPtr<UTexture2D> SuccessBackgroundImage;
+	/** 해당 스테이지의 채팅 화면 왼쪽에 표시할 기본 배경 이미지입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "스테이지|배경|기본")
+	TSoftObjectPtr<UTexture2D> LeftBackgroundImage;
 
-	/** AI가 오답을 말했을 때 잠시 표시할 실패 배경 이미지입니다. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "스테이지|결과")
-	TSoftObjectPtr<UTexture2D> FailureBackgroundImage;
+	/** 해당 스테이지의 채팅 화면 오른쪽에 표시할 기본 배경 이미지입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "스테이지|배경|기본")
+	TSoftObjectPtr<UTexture2D> RightBackgroundImage;
+
+	/** AI가 정답을 말한 뒤 왼쪽에 표시할 성공 배경 이미지입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "스테이지|배경|성공")
+	TSoftObjectPtr<UTexture2D> LeftSuccessBackgroundImage;
+
+	/** AI가 정답을 말한 뒤 오른쪽에 표시할 성공 배경 이미지입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "스테이지|배경|성공")
+	TSoftObjectPtr<UTexture2D> RightSuccessBackgroundImage;
+
+	/** AI가 오답을 말했을 때 왼쪽에 잠시 표시할 실패 배경 이미지입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "스테이지|배경|실패")
+	TSoftObjectPtr<UTexture2D> LeftFailureBackgroundImage;
+
+	/** AI가 오답을 말했을 때 오른쪽에 잠시 표시할 실패 배경 이미지입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "스테이지|배경|실패")
+	TSoftObjectPtr<UTexture2D> RightFailureBackgroundImage;
 
 	/** 해당 스테이지에서 배열 순서대로 출력할 플레이어와 AI 대화입니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화", meta = (TitleProperty = "Text"))
@@ -43,4 +67,8 @@ struct NEXONGAMEJAM_API FNGJStageChatData : public FTableRowBase
 	/** AI가 정답을 말한 뒤 배열 순서대로 출력할 후속 대화입니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화", meta = (TitleProperty = "Text"))
 	TArray<FNGJChatMessage> CorrectAnswerMessages;
+
+	/** OpenAI 응답 요청이 실패했을 때 무작위로 선택할 AI 대사입니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "대화|응답 실패")
+	TArray<FText> RequestFailedMessages;
 };

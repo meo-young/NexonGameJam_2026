@@ -70,6 +70,16 @@ public:
 	UFUNCTION(BlueprintCallable, Category="OpenAI")
 	void SendPrompt(const FString& Prompt);
 
+	/**
+	 * 공통 Instructions에 현재 캐릭터 지침을 추가하여 프롬프트를 전송합니다.
+	 * 캐릭터 지침은 현재 요청에만 적용되며 정답 단어를 포함하지 않아야 합니다.
+	 */
+	UFUNCTION(BlueprintCallable, Category="OpenAI")
+	void SendPromptWithInstructions(
+		const FString& Prompt,
+		const FString& AdditionalInstructions
+	);
+
 	/** 저장된 이전 응답 ID를 제거하여 새로운 대화를 시작하는 함수입니다. */
 	UFUNCTION(BlueprintCallable, Category="OpenAI")
 	void ResetConversation();
@@ -80,6 +90,12 @@ public:
 // OpenAI State
 // ─────────────────────────────────────────────────────────────
 private:
+	/** 공통 요청 생성 로직으로 프롬프트와 추가 지침을 OpenAI에 전송합니다. */
+	void SendPromptInternal(
+		const FString& Prompt,
+		const FString& AdditionalInstructions
+	);
+
 	/** 대화를 이어가기 위해 저장하는 이전 OpenAI 응답 ID입니다. */
 	FString PreviousResponseId;
 };

@@ -74,6 +74,20 @@ UOpenAISubsystem& UOpenAISubsystem::Get(const UObject* WorldContextObject)
 
 void UOpenAISubsystem::SendPrompt(const FString& Prompt)
 {
+    SendPromptInternal(Prompt, FString());
+}
+
+void UOpenAISubsystem::SendPromptWithInstructions(
+    const FString& Prompt,
+    const FString& AdditionalInstructions)
+{
+    SendPromptInternal(Prompt, AdditionalInstructions);
+}
+
+void UOpenAISubsystem::SendPromptInternal(
+    const FString& Prompt,
+    const FString& AdditionalInstructions)
+{
     if (Prompt.TrimStartAndEnd().IsEmpty())
     {
         OnRequestFailed.Broadcast(0, TEXT("Prompt가 비어 있습니다."));
@@ -92,8 +106,21 @@ void UOpenAISubsystem::SendPrompt(const FString& Prompt)
 
     TSharedRef<FJsonObject> Payload = MakeShared<FJsonObject>();
 
+    FString CombinedInstructions = Settings->Instructions.TrimStartAndEnd();
+    const FString TrimmedAdditionalInstructions =
+        AdditionalInstructions.TrimStartAndEnd();
+    if (!TrimmedAdditionalInstructions.IsEmpty())
+    {
+        if (!CombinedInstructions.IsEmpty())
+        {
+            CombinedInstructions += TEXT("\n\n");
+        }
+        CombinedInstructions += TEXT("[현재 캐릭터의 성격과 말투]\n");
+        CombinedInstructions += TrimmedAdditionalInstructions;
+    }
+
     Payload->SetStringField(TEXT("model"), Settings->Model);
-    Payload->SetStringField(TEXT("instructions"), Settings->Instructions);
+    Payload->SetStringField(TEXT("instructions"), CombinedInstructions);
     Payload->SetStringField(TEXT("input"), Prompt);
     Payload->SetNumberField(TEXT("max_output_tokens"), MaxOutputTokens);
 

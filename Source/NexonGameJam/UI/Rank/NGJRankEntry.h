@@ -21,6 +21,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "랭킹")
 	void ConfigureRankEntry(const FNGJRankData& RankData);
 
+	/** CountText와 RankText에 같은 강조 색상을 적용합니다. */
+	UFUNCTION(BlueprintCallable, Category = "랭킹|스타일")
+	void SetCountAndRankTextColor(const FLinearColor& TextColor);
+
 
 // ─────────────────────────────────────────────────────────────
 // Widget Variable

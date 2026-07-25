@@ -31,8 +31,13 @@ void UStageSubsystem::AdvanceStage()
 	SetCurrentStageIndex(CurrentStageIndex + 1);
 }
 
-void UStageSubsystem::ResetStage()
+void UStageSubsystem::SetCurrentPlayMode(const ENGJPlayMode NewPlayMode)
 {
-	SetCurrentStageIndex(0);
+	CurrentPlayMode = NewPlayMode;
 }
 
+void UStageSubsystem::ResetStage()
+{
+	SetCurrentPlayMode(ENGJPlayMode::Normal);
+	SetCurrentStageIndex(0);
+}

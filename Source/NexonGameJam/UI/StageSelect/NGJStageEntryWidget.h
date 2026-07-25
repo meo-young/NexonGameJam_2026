@@ -6,7 +6,6 @@
 #include "NGJStageEntryWidget.generated.h"
 
 class UButton;
-class UImage;
 class UTextBlock;
 
 /** 스테이지 카드가 선택되었을 때 해당 스테이지 인덱스를 전달합니다. */
@@ -15,7 +14,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(
 	int32, StageIndex
 );
 
-/** 스테이지 선택 목록에서 이름, 설명, 등수, 이미지를 표시하는 카드 위젯입니다. */
+/** 스테이지 선택 목록에서 이름과 설명을 표시하는 카드 위젯입니다. */
 UCLASS()
 class NEXONGAMEJAM_API UNGJStageEntryWidget : public UNGJUserWidget
 {
@@ -73,15 +72,6 @@ protected:
 	/** 스테이지의 간단한 설명을 표시합니다. */
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> StageDescriptionText;
-
-	/** 스테이지 등수 또는 기록을 표시합니다. */
-	UPROPERTY(meta = (BindWidget))
-	TObjectPtr<UTextBlock> StageRankText;
-
-	/** 스테이지 미리보기 이미지를 표시합니다. */
-	UPROPERTY(meta = (BindWidget))
-	TObjectPtr<UImage> StageThumbnailImage;
-
 
 // ─────────────────────────────────────────────────────────────
 // Stage Entry State

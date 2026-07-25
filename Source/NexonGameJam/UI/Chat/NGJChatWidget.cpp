@@ -1,19 +1,34 @@
 #include "NGJChatWidget.h"
 
 #include "Components/Button.h"
+#include "Components/CanvasPanelSlot.h"
 #include "Components/EditableText.h"
+#include "Components/HorizontalBoxSlot.h"
 #include "Components/Image.h"
+#include "Components/ProgressBar.h"
+#include "Components/RetainerBox.h"
 #include "Components/ScrollBox.h"
+#include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Data/Chat/NGJStageChatData.h"
 #include "Engine/DataTable.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Input/Reply.h"
+#include "InputCoreTypes.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Subsystem/EndlessModeSubsystem.h"
 #include "Subsystem/OpenAISubsystem.h"
+#include "Subsystem/PlayerProfileSubsystem.h"
+#include "Subsystem/ScoreSubsystem.h"
+#include "Subsystem/SoundSubsystem.h"
 #include "Subsystem/StageSubsystem.h"
 #include "TimerManager.h"
 #include "UI/Chat/NGJChatBubbleWidget.h"
+#include "UI/Popup/NGJPopupWidget.h"
+#include "Character/Player/NGJPlayerController.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Widgets/Input/SEditableText.h"
 
 namespace
@@ -96,49 +111,37 @@ namespace
 		return FChar::IsPrint(Character) || bIsUnicodeSurrogate;
 	}
 
-	bool IsAnswerDecorationCharacter(const TCHAR Character)
-	{
-		return FChar::IsWhitespace(Character)
-			|| Character == TEXT('.')
-			|| Character == TEXT(',')
-			|| Character == TEXT('?')
-			|| Character == TEXT('!')
-			|| Character == TEXT(':')
-			|| Character == TEXT(';')
-			|| Character == TEXT('"')
-			|| Character == TEXT('\'')
-			|| Character == TEXT('*')
-			|| Character == TEXT('#')
-			|| Character == TEXT('~')
-			|| Character == TEXT('(')
-			|| Character == TEXT(')')
-			|| Character == TEXT('[')
-			|| Character == TEXT(']')
-			|| Character == TEXT('{')
-			|| Character == TEXT('}')
-			|| Character == TEXT('<')
-			|| Character == TEXT('>');
-	}
-
 	FString NormalizeAnswerText(const FString& Text)
 	{
-		FString NormalizedText = Text.TrimStartAndEnd();
+		FString NormalizedText;
+		NormalizedText.Reserve(Text.Len());
 
-		while (!NormalizedText.IsEmpty()
-			&& IsAnswerDecorationCharacter(NormalizedText[0]))
+		for (const TCHAR Character : Text)
 		{
-			NormalizedText.RemoveAt(0);
+			if (FChar::IsAlnum(Character)
+				|| IsInputHangulJamo(Character)
+				|| IsHangulSyllable(Character))
+			{
+				NormalizedText.AppendChar(FChar::ToLower(Character));
+			}
 		}
 
-		while (!NormalizedText.IsEmpty()
-			&& IsAnswerDecorationCharacter(NormalizedText[NormalizedText.Len() - 1]))
-		{
-			NormalizedText.LeftChopInline(1);
-		}
-
-		return NormalizedText.TrimStartAndEnd();
+		return NormalizedText;
 	}
 
+}
+
+UNGJChatWidget::UNGJChatWidget(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
+{
+	static ConstructorHelpers::FClassFinder<UNGJPopupWidget> PopupFinder(
+		TEXT("/Game/_Nexon/Blueprint/UI/WBP_PopUp")
+	);
+
+	if (PopupFinder.Succeeded())
+	{
+		PopupWidgetClass = PopupFinder.Class;
+	}
 }
 
 void UNGJChatWidget::NativeOnInitialized()
@@ -146,9 +149,12 @@ void UNGJChatWidget::NativeOnInitialized()
 	Super::NativeOnInitialized();
 
 	if (!ensure(
-		ChatInputBox
+		StageBackground_Left
+		&& StageBackground_Right
+		&& ChatInputBox
 		&& ChatErrorText
-		&& HPCountText
+		&& TimerBar
+		&& ScoreText
 		&& ChatInputContainer
 		&& ConversationList
 		&& ConversationScrollBox
@@ -160,13 +166,36 @@ void UNGJChatWidget::NativeOnInitialized()
 	SetCursor(EMouseCursor::Default);
 	ChatInputBox->SetCursor(EMouseCursor::Default);
 	ChatInputBox->SetClearKeyboardFocusOnCommit(false);
+	ChatInputBox->SetMinimumDesiredWidth(0.0f);
+	ChatInputBox->SetClipping(EWidgetClipping::ClipToBounds);
+	ChatInputContainer->SetClipping(EWidgetClipping::ClipToBounds);
+
+	if (USizeBox* InputSizeBox = Cast<USizeBox>(ChatInputContainer))
+	{
+		InputSizeBox->ClearMaxDesiredWidth();
+
+		if (!InputSizeBox->IsWidthOverride())
+		{
+			if (const UCanvasPanelSlot* ContainerSlot =
+				Cast<UCanvasPanelSlot>(ChatInputContainer->Slot))
+			{
+				const float DesignerWidth = ContainerSlot->GetSize().X;
+				if (DesignerWidth > 0.0f)
+				{
+					InputSizeBox->SetWidthOverride(DesignerWidth);
+				}
+			}
+		}
+	}
+
+	if (UHorizontalBoxSlot* InputSlot =
+		Cast<UHorizontalBoxSlot>(ChatInputBox->Slot))
+	{
+		InputSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	}
+
 	ChatInputBox->OnTextCommitted.AddUniqueDynamic(this, &ThisClass::HandleChatCommitted);
 	ChatInputBox->OnTextChanged.AddUniqueDynamic(this, &ThisClass::HandleChatTextChanged);
-
-	SlateChatInput = StaticCastSharedRef<SEditableText>(ChatInputBox->TakeWidget());
-	SlateChatInput->SetOnKeyCharHandler(
-		FOnKeyChar::CreateUObject(this, &ThisClass::HandleChatInputKeyChar)
-	);
 
 	if (SendButton)
 	{
@@ -176,8 +205,8 @@ void UNGJChatWidget::NativeOnInitialized()
 	ChatErrorText->SetText(FText::GetEmpty());
 	ChatErrorText->SetRenderOpacity(0.0f);
 	ChatErrorText->SetVisibility(ESlateVisibility::Hidden);
-	CurrentHP = FMath::Max(1, MaxHP);
-	UpdateHPText();
+	UpdateTimerBar();
+	UpdateScoreText();
 
 	SetPromptInputActive(false);
 }
@@ -185,6 +214,7 @@ void UNGJChatWidget::NativeOnInitialized()
 void UNGJChatWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	InitializeSpeakerVisualEffects();
 
 	OpenAISubsystem = &UOpenAISubsystem::Get(this);
 	OpenAISubsystem->OnResponseReceived.AddUniqueDynamic(this, &ThisClass::HandleResponseReceived);
@@ -192,8 +222,63 @@ void UNGJChatWidget::NativeConstruct()
 
 	StageSubsystem = &UStageSubsystem::Get(this);
 	StageSubsystem->OnStageChanged.AddUniqueDynamic(this, &ThisClass::HandleStageChanged);
+	bEndlessMode =
+		StageSubsystem->GetCurrentPlayMode() == ENGJPlayMode::Endless;
+	UScoreSubsystem::Get(this).ResetScore();
+	UpdateScoreText();
 
-	if (!StartCurrentStageConversation())
+	if (HPCountText)
+	{
+		HPCountText->SetVisibility(ESlateVisibility::Collapsed);
+	}
+
+	if (bEndlessMode)
+	{
+		EndlessModeSubsystem = &UEndlessModeSubsystem::Get(this);
+		EndlessModeSubsystem->ResetRun();
+
+		if (!StartNextEndlessRound())
+		{
+			UE_LOG(
+				LogTemp,
+				Error,
+				TEXT("Failed to start Endless Mode. Check DT_EndlessStageData.")
+			);
+			SetPromptInputActive(false);
+		}
+		return;
+	}
+
+	bool bPopupStarted = false;
+	const int32 StageIndex = StageSubsystem->GetCurrentStageIndex();
+	const FNGJStageChatData* StageData = FindStageDataByIndex(StageIndex);
+
+	if (StageData && PopupWidgetClass)
+	{
+		ApplyStageBackgroundImages(
+			StageData->LeftBackgroundImage,
+			StageData->RightBackgroundImage,
+			true
+		);
+
+		PopupWidgetInstance = CreateWidget<UNGJPopupWidget>(
+			GetOwningPlayer(),
+			PopupWidgetClass
+		);
+
+		if (PopupWidgetInstance)
+		{
+			PopupWidgetInstance->OnPopupFinished.AddUniqueDynamic(
+				this,
+				&ThisClass::HandleStagePopupFinished
+			);
+			PopupWidgetInstance->AddToViewport(100);
+			PopupWidgetInstance->PlayPopup(StageData->AnswerWord);
+			bPopupStarted = true;
+		}
+	}
+
+	if (!bPopupStarted && !StartCurrentStageConversation())
 	{
 		StartConversation(InitialMessages);
 	}
@@ -209,22 +294,27 @@ void UNGJChatWidget::NativeDestruct()
 		ChatInputBox->OnTextChanged.RemoveDynamic(this, &ThisClass::HandleChatTextChanged);
 	}
 
-	if (SlateChatInput)
-	{
-		SlateChatInput->SetOnKeyCharHandler(FOnKeyChar());
-		SlateChatInput.Reset();
-	}
-
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(NextMessageTimerHandle);
 		World->GetTimerManager().ClearTimer(PromptActivationTimerHandle);
+		World->GetTimerManager().ClearTimer(ChatInputFocusRestoreTimerHandle);
 		World->GetTimerManager().ClearTimer(CorrectAnswerTimerHandle);
 		World->GetTimerManager().ClearTimer(AIResponseDelayTimerHandle);
 		World->GetTimerManager().ClearTimer(AIWaitingBubbleTimerHandle);
-		World->GetTimerManager().ClearTimer(HPDepletionTimerHandle);
+		World->GetTimerManager().ClearTimer(StageTimeoutResultTimerHandle);
+		World->GetTimerManager().ClearTimer(EndlessTransitionTimerHandle);
 		World->GetTimerManager().ClearTimer(FailureBackgroundTimerHandle);
+		World->GetTimerManager().ClearTimer(SpeakerColorTransitionTimerHandle);
+		World->GetTimerManager().ClearTimer(StageCountdownTimerHandle);
 	}
+
+	ApplySpeakerColorAmounts(
+		InactiveSpeakerColorAmount,
+		InactiveSpeakerColorAmount
+	);
+	LeftSpeakerEffectMaterial = nullptr;
+	RightSpeakerEffectMaterial = nullptr;
 
 	if (ActiveBubble)
 	{
@@ -235,6 +325,16 @@ void UNGJChatWidget::NativeDestruct()
 	WaitingAIBubble = nullptr;
 	WaitingAIMessageIndex = INDEX_NONE;
 	PendingAIResponseText = FText::GetEmpty();
+
+	if (PopupWidgetInstance)
+	{
+		PopupWidgetInstance->OnPopupFinished.RemoveDynamic(
+			this,
+			&ThisClass::HandleStagePopupFinished
+		);
+		PopupWidgetInstance->RemoveFromParent();
+		PopupWidgetInstance = nullptr;
+	}
 
 	if (OpenAISubsystem)
 	{
@@ -249,7 +349,50 @@ void UNGJChatWidget::NativeDestruct()
 		StageSubsystem = nullptr;
 	}
 
+	EndlessModeSubsystem = nullptr;
+
 	Super::NativeDestruct();
+}
+
+FReply UNGJChatWidget::NativeOnPreviewKeyDown(
+	const FGeometry& InGeometry,
+	const FKeyEvent& InKeyEvent
+)
+{
+	if (InKeyEvent.GetKey() == EKeys::Escape)
+	{
+		if (ANGJPlayerController* PlayerController =
+			Cast<ANGJPlayerController>(GetOwningPlayer()))
+		{
+			PlayerController->ShowExitWidget();
+			return FReply::Handled();
+		}
+	}
+
+	return Super::NativeOnPreviewKeyDown(InGeometry, InKeyEvent);
+}
+
+void UNGJChatWidget::HandleStagePopupFinished()
+{
+	if (PopupWidgetInstance)
+	{
+		PopupWidgetInstance->OnPopupFinished.RemoveDynamic(
+			this,
+			&ThisClass::HandleStagePopupFinished
+		);
+		PopupWidgetInstance = nullptr;
+	}
+
+	if (IsEndlessMode())
+	{
+		UpdatePromptAvailability();
+		return;
+	}
+
+	if (!StartCurrentStageConversation())
+	{
+		StartConversation(InitialMessages);
+	}
 }
 
 void UNGJChatWidget::FocusChatInput()
@@ -282,11 +425,15 @@ void UNGJChatWidget::StartConversation(const TArray<FNGJChatMessage>& Messages)
 	{
 		World->GetTimerManager().ClearTimer(NextMessageTimerHandle);
 		World->GetTimerManager().ClearTimer(PromptActivationTimerHandle);
+		World->GetTimerManager().ClearTimer(ChatInputFocusRestoreTimerHandle);
 		World->GetTimerManager().ClearTimer(CorrectAnswerTimerHandle);
 		World->GetTimerManager().ClearTimer(AIResponseDelayTimerHandle);
 		World->GetTimerManager().ClearTimer(AIWaitingBubbleTimerHandle);
-		World->GetTimerManager().ClearTimer(HPDepletionTimerHandle);
+		World->GetTimerManager().ClearTimer(StageTimeoutResultTimerHandle);
+		World->GetTimerManager().ClearTimer(EndlessTransitionTimerHandle);
 		World->GetTimerManager().ClearTimer(FailureBackgroundTimerHandle);
+		World->GetTimerManager().ClearTimer(SpeakerColorTransitionTimerHandle);
+		World->GetTimerManager().ClearTimer(StageCountdownTimerHandle);
 	}
 
 	if (ActiveBubble)
@@ -309,12 +456,25 @@ void UNGJChatWidget::StartConversation(const TArray<FNGJChatMessage>& Messages)
 	bGameFinished = false;
 	CurrentStageIndex = INDEX_NONE;
 	CurrentAnswerWord.Empty();
+	if (ChatInputBox)
+	{
+		ChatInputBox->SetHintText(FText::GetEmpty());
+	}
 	PlayerAttemptCount = 0;
-	CurrentHP = FMath::Max(1, MaxHP);
+	CurrentTimeLimit = 0;
+	RemainingTime = 0.0f;
+	CurrentIncorrectAnswerTimePenalty = 5;
+	bStageTimerStarted = false;
+	UpdateTimerBar();
 	CurrentCorrectAnswerMessages.Reset();
-	CurrentDefaultBackgroundImage.Reset();
-	CurrentSuccessBackgroundImage.Reset();
-	CurrentFailureBackgroundImage.Reset();
+	CurrentRequestFailedMessages.Reset();
+	CurrentAICharacterInstructions.Reset();
+	CurrentLeftDefaultBackgroundImage.Reset();
+	CurrentRightDefaultBackgroundImage.Reset();
+	CurrentLeftSuccessBackgroundImage.Reset();
+	CurrentRightSuccessBackgroundImage.Reset();
+	CurrentLeftFailureBackgroundImage.Reset();
+	CurrentRightFailureBackgroundImage.Reset();
 	WaitingAIBubble = nullptr;
 	WaitingAIMessageIndex = INDEX_NONE;
 	PendingAIResponseText = FText::GetEmpty();
@@ -322,11 +482,15 @@ void UNGJChatWidget::StartConversation(const TArray<FNGJChatMessage>& Messages)
 	bTypingAIWaitingText = false;
 	bTypingAIResponse = false;
 	bAIResponseDelayElapsed = false;
-	bPendingAIResponseConsumesHP = false;
+	bPendingAIResponseAppliesPenalty = false;
 	bPlayingCorrectAnswerMessages = false;
 	bApplySuccessBackgroundOnNextMessage = false;
-	UpdateHPText();
+	if (OpenAISubsystem)
+	{
+		OpenAISubsystem->ResetConversation();
+	}
 	SetPromptInputActive(false);
+	ClearActiveSpeakerVisual();
 	DisplayNextMessage();
 }
 
@@ -336,6 +500,11 @@ bool UNGJChatWidget::StartCurrentStageConversation()
 	{
 		UE_LOG(LogTemp, Error, TEXT("StageSubsystem을 찾지 못했습니다."));
 		return false;
+	}
+
+	if (IsEndlessMode())
+	{
+		return StartNextEndlessRound();
 	}
 
 	return StartStageConversationByIndex(StageSubsystem->GetCurrentStageIndex());
@@ -382,20 +551,54 @@ bool UNGJChatWidget::StartStageConversationByIndex(const int32 StageIndex)
 		return false;
 	}
 
-	StartConversation(StageData->Messages);
-	CurrentStageIndex = StageIndex;
-	CurrentAnswerWord = StageData->AnswerWord.TrimStartAndEnd();
-	CurrentCorrectAnswerMessages = StageData->CorrectAnswerMessages;
-	CurrentDefaultBackgroundImage = StageData->BackgroundImage;
-	CurrentSuccessBackgroundImage = StageData->SuccessBackgroundImage;
-	CurrentFailureBackgroundImage = StageData->FailureBackgroundImage;
+	const UPlayerProfileSubsystem& PlayerProfileSubsystem =
+		UPlayerProfileSubsystem::Get(this);
+	const FString PlayerName = PlayerProfileSubsystem.HasPlayerName()
+		? PlayerProfileSubsystem.GetPlayerName()
+		: TEXT("플레이어");
 
-	if (!ApplyStageBackgroundImage(CurrentDefaultBackgroundImage, true))
+	TArray<FNGJChatMessage> StageMessages = StageData->Messages;
+	for (FNGJChatMessage& Message : StageMessages)
+	{
+		FString MessageText = Message.Text.ToString();
+		if (MessageText.ReplaceInline(TEXT("#"), *PlayerName) > 0)
+		{
+			Message.Text = FText::FromString(MoveTemp(MessageText));
+		}
+	}
+
+	StartConversation(StageMessages);
+	CurrentStageIndex = StageIndex;
+	CurrentTimeLimit = FMath::Max(0, StageData->TimeLimit);
+	RemainingTime = CurrentTimeLimit;
+	CurrentIncorrectAnswerTimePenalty =
+		FMath::Max(0, StageData->IncorrectAnswerTimePenalty);
+	UpdateTimerBar();
+	CurrentAnswerWord = StageData->AnswerWord.TrimStartAndEnd();
+	if (ChatInputBox)
+	{
+		ChatInputBox->SetHintText(FText::FromString(CurrentAnswerWord));
+	}
+	CurrentCorrectAnswerMessages = StageData->CorrectAnswerMessages;
+	CurrentRequestFailedMessages = StageData->RequestFailedMessages;
+	CurrentAICharacterInstructions = StageData->AICharacterInstructions;
+	CurrentLeftDefaultBackgroundImage = StageData->LeftBackgroundImage;
+	CurrentRightDefaultBackgroundImage = StageData->RightBackgroundImage;
+	CurrentLeftSuccessBackgroundImage = StageData->LeftSuccessBackgroundImage;
+	CurrentRightSuccessBackgroundImage = StageData->RightSuccessBackgroundImage;
+	CurrentLeftFailureBackgroundImage = StageData->LeftFailureBackgroundImage;
+	CurrentRightFailureBackgroundImage = StageData->RightFailureBackgroundImage;
+
+	if (!ApplyStageBackgroundImages(
+		CurrentLeftDefaultBackgroundImage,
+		CurrentRightDefaultBackgroundImage,
+		true
+	))
 	{
 		UE_LOG(
 			LogTemp,
 			Warning,
-			TEXT("StageIndex %d의 BackgroundImage가 비어 있습니다."),
+			TEXT("StageIndex %d의 Left/Right BackgroundImage 중 설정되지 않은 이미지가 있습니다."),
 			StageIndex
 		);
 	}
@@ -410,7 +613,153 @@ bool UNGJChatWidget::StartStageConversationByIndex(const int32 StageIndex)
 		);
 	}
 
+	if (StageMessages.IsEmpty())
+	{
+		UpdatePromptAvailability();
+	}
+
 	return true;
+}
+
+bool UNGJChatWidget::StartNextEndlessRound()
+{
+	if (!IsEndlessMode() || !StageSubsystem || !EndlessModeSubsystem)
+	{
+		return false;
+	}
+
+	// Each Endless round starts with a clean conversation, but keeps the
+	// subsystem's used-word history and cleared-round count.
+	StartConversation(TArray<FNGJChatMessage>());
+	SetPromptInputActive(false);
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(StageCountdownTimerHandle);
+		World->GetTimerManager().ClearTimer(EndlessTransitionTimerHandle);
+	}
+	bStageTimerStarted = false;
+
+	if (!EndlessModeSubsystem->StartNextRound())
+	{
+		return false;
+	}
+	UpdateEndlessBGMPitch();
+
+	const FNGJEndlessModeData& Configuration =
+		EndlessModeSubsystem->GetConfiguration();
+	CurrentStageIndex = StageSubsystem->GetCurrentStageIndex();
+	CurrentAnswerWord =
+		EndlessModeSubsystem->GetCurrentAnswerWord().TrimStartAndEnd();
+	CurrentTimeLimit =
+		FMath::Max(1, EndlessModeSubsystem->GetCurrentTimeLimit());
+	RemainingTime = CurrentTimeLimit;
+	CurrentIncorrectAnswerTimePenalty =
+		FMath::Max(0, Configuration.IncorrectAnswerTimePenalty);
+	CurrentCorrectAnswerMessages.Reset();
+	CurrentRequestFailedMessages.Reset();
+	CurrentAICharacterInstructions = Configuration.AICharacterInstructions;
+	CurrentLeftDefaultBackgroundImage = Configuration.LeftBackgroundImage;
+	CurrentRightDefaultBackgroundImage = Configuration.RightBackgroundImage;
+	CurrentLeftSuccessBackgroundImage =
+		Configuration.LeftSuccessBackgroundImage;
+	CurrentRightSuccessBackgroundImage =
+		Configuration.RightSuccessBackgroundImage;
+	CurrentLeftFailureBackgroundImage =
+		Configuration.LeftFailBackgroundImage;
+	CurrentRightFailureBackgroundImage =
+		Configuration.RightFailBackgroundImage;
+
+	if (ChatInputBox)
+	{
+		ChatInputBox->SetHintText(FText::FromString(CurrentAnswerWord));
+	}
+	UpdateTimerBar();
+	if (HPCountText)
+	{
+		HPCountText->SetVisibility(ESlateVisibility::Collapsed);
+	}
+
+	ApplyStageBackgroundImages(
+		CurrentLeftDefaultBackgroundImage,
+		CurrentRightDefaultBackgroundImage,
+		true
+	);
+
+	if (!PopupWidgetClass || CurrentAnswerWord.IsEmpty())
+	{
+		UE_LOG(
+			LogTemp,
+			Error,
+			TEXT("Endless Mode popup cannot start: popup class or answer is missing.")
+		);
+		EndlessModeSubsystem->EndCurrentRound();
+		return false;
+	}
+
+	PopupWidgetInstance = CreateWidget<UNGJPopupWidget>(
+		GetOwningPlayer(),
+		PopupWidgetClass
+	);
+	if (!PopupWidgetInstance)
+	{
+		EndlessModeSubsystem->EndCurrentRound();
+		return false;
+	}
+
+	PopupWidgetInstance->OnPopupFinished.AddUniqueDynamic(
+		this,
+		&ThisClass::HandleStagePopupFinished
+	);
+	PopupWidgetInstance->AddToViewport(100);
+	PopupWidgetInstance->PlayPopup(CurrentAnswerWord);
+
+	UE_LOG(
+		LogTemp,
+		Log,
+		TEXT("Endless round %d started: answer='%s', time=%d"),
+		EndlessModeSubsystem->GetCurrentRound(),
+		*CurrentAnswerWord,
+		CurrentTimeLimit
+	);
+	return true;
+}
+
+void UNGJChatWidget::UpdateEndlessBGMPitch()
+{
+	if (!IsEndlessMode() || !EndlessModeSubsystem)
+	{
+		return;
+	}
+
+	const int32 Round = FMath::Max(1, EndlessModeSubsystem->GetCurrentRound());
+	const float BasePitch = FMath::Clamp(EndlessBGMBasePitch, 0.01f, 4.0f);
+	const float MaxPitch = FMath::Clamp(
+		FMath::Max(BasePitch, EndlessBGMMaxPitch),
+		BasePitch,
+		4.0f
+	);
+	const float RoundPitch = FMath::Clamp(
+		BasePitch
+			+ static_cast<float>(Round - 1)
+				* FMath::Max(0.0f, EndlessBGMPitchIncreasePerRound),
+		BasePitch,
+		MaxPitch
+	);
+
+	USoundSubsystem::Get(this).SetBGMPitchMultiplier(RoundPitch);
+	UE_LOG(
+		LogTemp,
+		Log,
+		TEXT("Endless round %d BGM pitch: %.2f"),
+		Round,
+		RoundPitch
+	);
+}
+
+bool UNGJChatWidget::IsEndlessMode() const
+{
+	return bEndlessMode;
 }
 
 void UNGJChatWidget::ShowAIWaitingBubble()
@@ -444,11 +793,21 @@ void UNGJChatWidget::ShowAIWaitingBubble()
 	UVerticalBoxSlot* BubbleSlot = ConversationList->AddChildToVerticalBox(Bubble);
 	BubbleSlot->SetHorizontalAlignment(HAlign_Right);
 	BubbleSlot->SetVerticalAlignment(VAlign_Top);
-	BubbleSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, BubbleSpacing));
+	BubbleSlot->SetPadding(FMargin(
+		BubbleSidePadding,
+		0.0f,
+		BubbleSidePadding,
+		BubbleSpacing
+	));
 
-	Bubble->ConfigureMessage(WaitingMessage, TypingInterval);
+	Bubble->ConfigureMessage(
+		WaitingMessage,
+		TypingInterval,
+		FString()
+	);
 	Bubble->OnTypingUpdated.AddUniqueDynamic(this, &ThisClass::HandleBubbleTypingUpdated);
 	Bubble->OnTypingFinished.AddUniqueDynamic(this, &ThisClass::HandleBubbleTypingFinished);
+	ClearActiveSpeakerVisual();
 	Bubble->StartTyping();
 
 	if (ConversationScrollBox)
@@ -506,6 +865,36 @@ void UNGJChatWidget::ResolveAIWaitingBubble(const FText& ResponseText)
 	StartPendingAIResponseTyping();
 }
 
+void UNGJChatWidget::ResolveFailedAIResponse()
+{
+	bCorrectAnswerPending = false;
+	// 네트워크/API 실패는 플레이어의 오답 유도가 아니므로 시간을 차감하지 않습니다.
+	bPendingAIResponseAppliesPenalty = false;
+	ResolveAIWaitingBubble(GetRandomRequestFailedText());
+}
+
+FText UNGJChatWidget::GetRandomRequestFailedText() const
+{
+	TArray<const FText*> ValidMessages;
+	ValidMessages.Reserve(CurrentRequestFailedMessages.Num());
+
+	for (const FText& Message : CurrentRequestFailedMessages)
+	{
+		if (!Message.IsEmptyOrWhitespace())
+		{
+			ValidMessages.Add(&Message);
+		}
+	}
+
+	if (ValidMessages.IsEmpty())
+	{
+		return AIRequestFailedText;
+	}
+
+	const int32 RandomIndex = FMath::RandRange(0, ValidMessages.Num() - 1);
+	return *ValidMessages[RandomIndex];
+}
+
 void UNGJChatWidget::StartAIResponseDelay()
 {
 	bAIResponseDelayElapsed = false;
@@ -558,9 +947,20 @@ bool UNGJChatWidget::StartPendingAIResponseTyping()
 
 	ActiveBubble = WaitingAIBubble;
 	bTypingAIResponse = true;
-	ActiveBubble->ConfigureMessage(ResponseMessage, TypingInterval);
+	ActiveBubble->ConfigureMessage(
+		ResponseMessage,
+		TypingInterval,
+		bCorrectAnswerPending ? CurrentAnswerWord : FString()
+	);
 	ActiveBubble->OnTypingUpdated.AddUniqueDynamic(this, &ThisClass::HandleBubbleTypingUpdated);
 	ActiveBubble->OnTypingFinished.AddUniqueDynamic(this, &ThisClass::HandleBubbleTypingFinished);
+	SetActiveSpeakerVisual(ENGJChatSpeaker::AI);
+
+	if (ConversationScrollBox)
+	{
+		ConversationScrollBox->ScrollToEnd();
+	}
+
 	ActiveBubble->StartTyping();
 	return true;
 }
@@ -606,28 +1006,281 @@ void UNGJChatWidget::StartCorrectAnswerConversation()
 	);
 }
 
-bool UNGJChatWidget::ApplyStageBackgroundImage(
-	const TSoftObjectPtr<UTexture2D>& BackgroundImage,
+bool UNGJChatWidget::ApplyStageBackgroundImages(
+	const TSoftObjectPtr<UTexture2D>& LeftBackgroundImage,
+	const TSoftObjectPtr<UTexture2D>& RightBackgroundImage,
 	const bool bClearWhenNull
 )
 {
-	if (!StageBackground)
+	if (!StageBackground_Left || !StageBackground_Right)
 	{
-		UE_LOG(LogTemp, Error, TEXT("StageBackground 위젯이 바인딩되지 않았습니다."));
+		UE_LOG(
+			LogTemp,
+			Error,
+			TEXT("StageBackground_Left 또는 StageBackground_Right 위젯이 바인딩되지 않았습니다.")
+		);
 		return false;
 	}
 
-	if (BackgroundImage.IsNull())
+	const auto ApplyImage = [bClearWhenNull](
+		UImage* TargetImage,
+		const TSoftObjectPtr<UTexture2D>& BackgroundImage
+	)
 	{
-		if (bClearWhenNull)
+		if (BackgroundImage.IsNull())
 		{
-			StageBackground->SetBrushFromTexture(nullptr, false);
+			if (bClearWhenNull)
+			{
+				TargetImage->SetBrushFromTexture(nullptr, false);
+			}
+			return false;
 		}
-		return false;
+
+		UTexture2D* LoadedTexture = BackgroundImage.LoadSynchronous();
+		if (!LoadedTexture)
+		{
+			UE_LOG(
+				LogTemp,
+				Error,
+				TEXT("Failed to load stage texture: %s"),
+				*BackgroundImage.ToSoftObjectPath().ToString()
+			);
+			if (bClearWhenNull)
+			{
+				TargetImage->SetBrushFromTexture(nullptr, false);
+			}
+			return false;
+		}
+
+		// 스테이지마다 좌우 이미지의 원본 폭이 다르므로, 이전 브러시의 크기를
+		// 유지하면 Stage 1 크기로 Stage 3가 배치되어 두 이미지가 겹칩니다.
+		TargetImage->SetBrushFromTexture(LoadedTexture, true);
+		return true;
+	};
+
+	const bool bAppliedLeft = ApplyImage(StageBackground_Left, LeftBackgroundImage);
+	const bool bAppliedRight = ApplyImage(StageBackground_Right, RightBackgroundImage);
+	return bAppliedLeft && bAppliedRight;
+}
+
+void UNGJChatWidget::InitializeSpeakerVisualEffects()
+{
+	if (!bSpeakerBaseTranslationsCaptured)
+	{
+		if (StageBackground_Left)
+		{
+			LeftSpeakerBaseTranslation =
+				StageBackground_Left->GetRenderTransform().Translation;
+		}
+		if (StageBackground_Right)
+		{
+			RightSpeakerBaseTranslation =
+				StageBackground_Right->GetRenderTransform().Translation;
+		}
+		bSpeakerBaseTranslationsCaptured = true;
 	}
 
-	StageBackground->SetBrushFromSoftTexture(BackgroundImage, false);
-	return true;
+	const auto InitializeEffectMaterial = [this](
+		URetainerBox* RetainerBox
+	) -> UMaterialInstanceDynamic*
+	{
+		if (!RetainerBox)
+		{
+			return nullptr;
+		}
+
+		RetainerBox->SetTextureParameter(SpeakerTextureParameterName);
+		return RetainerBox->GetEffectMaterial();
+	};
+
+	LeftSpeakerEffectMaterial =
+		InitializeEffectMaterial(StageBackground_Left_Retainer);
+	RightSpeakerEffectMaterial =
+		InitializeEffectMaterial(StageBackground_Right_Retainer);
+
+	CurrentLeftSpeakerColorAmount =
+		FMath::Clamp(InactiveSpeakerColorAmount, 0.0f, 1.0f);
+	CurrentRightSpeakerColorAmount = CurrentLeftSpeakerColorAmount;
+	ApplySpeakerColorAmounts(
+		CurrentLeftSpeakerColorAmount,
+		CurrentRightSpeakerColorAmount
+	);
+}
+
+void UNGJChatWidget::SetActiveSpeakerVisual(const ENGJChatSpeaker Speaker)
+{
+	const float ActiveAmount =
+		FMath::Clamp(ActiveSpeakerColorAmount, 0.0f, 1.0f);
+	const float InactiveAmount =
+		FMath::Clamp(InactiveSpeakerColorAmount, 0.0f, 1.0f);
+	const float ActiveScale = FMath::Max(0.0f, ActiveSpeakerImageScale);
+	const float InactiveScale = FMath::Max(0.0f, InactiveSpeakerImageScale);
+	const float CenterOffset = FMath::Max(0.0f, ActiveSpeakerCenterOffset);
+
+	if (StageBackground_Left)
+	{
+		const float LeftScale = Speaker == ENGJChatSpeaker::Player
+			? ActiveScale
+			: InactiveScale;
+		StageBackground_Left->SetRenderScale(FVector2D(LeftScale, LeftScale));
+		StageBackground_Left->SetRenderTranslation(
+			LeftSpeakerBaseTranslation
+			+ FVector2D(
+				Speaker == ENGJChatSpeaker::Player ? CenterOffset : 0.0f,
+				0.0f
+			)
+		);
+	}
+
+	if (StageBackground_Right)
+	{
+		const float RightScale = Speaker == ENGJChatSpeaker::AI
+			? ActiveScale
+			: InactiveScale;
+		StageBackground_Right->SetRenderScale(FVector2D(RightScale, RightScale));
+		StageBackground_Right->SetRenderTranslation(
+			RightSpeakerBaseTranslation
+			+ FVector2D(
+				Speaker == ENGJChatSpeaker::AI ? -CenterOffset : 0.0f,
+				0.0f
+			)
+		);
+	}
+
+	StartSpeakerColorTransition(
+		Speaker == ENGJChatSpeaker::Player ? ActiveAmount : InactiveAmount,
+		Speaker == ENGJChatSpeaker::AI ? ActiveAmount : InactiveAmount
+	);
+}
+
+void UNGJChatWidget::ClearActiveSpeakerVisual()
+{
+	const float InactiveAmount =
+		FMath::Clamp(InactiveSpeakerColorAmount, 0.0f, 1.0f);
+	const float InactiveScale = FMath::Max(0.0f, InactiveSpeakerImageScale);
+
+	if (StageBackground_Left)
+	{
+		StageBackground_Left->SetRenderScale(
+			FVector2D(InactiveScale, InactiveScale)
+		);
+		StageBackground_Left->SetRenderTranslation(
+			LeftSpeakerBaseTranslation
+		);
+	}
+	if (StageBackground_Right)
+	{
+		StageBackground_Right->SetRenderScale(
+			FVector2D(InactiveScale, InactiveScale)
+		);
+		StageBackground_Right->SetRenderTranslation(
+			RightSpeakerBaseTranslation
+		);
+	}
+
+	StartSpeakerColorTransition(InactiveAmount, InactiveAmount);
+}
+
+void UNGJChatWidget::StartSpeakerColorTransition(
+	const float LeftTarget,
+	const float RightTarget
+)
+{
+	if (!LeftSpeakerEffectMaterial && !RightSpeakerEffectMaterial)
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	if (World)
+	{
+		World->GetTimerManager().ClearTimer(SpeakerColorTransitionTimerHandle);
+	}
+
+	SpeakerTransitionStartLeft = CurrentLeftSpeakerColorAmount;
+	SpeakerTransitionStartRight = CurrentRightSpeakerColorAmount;
+	SpeakerTransitionTargetLeft = FMath::Clamp(LeftTarget, 0.0f, 1.0f);
+	SpeakerTransitionTargetRight = FMath::Clamp(RightTarget, 0.0f, 1.0f);
+	SpeakerColorTransitionElapsed = 0.0f;
+
+	if (!World || SpeakerColorTransitionDuration <= KINDA_SMALL_NUMBER)
+	{
+		ApplySpeakerColorAmounts(
+			SpeakerTransitionTargetLeft,
+			SpeakerTransitionTargetRight
+		);
+		return;
+	}
+
+	World->GetTimerManager().SetTimer(
+		SpeakerColorTransitionTimerHandle,
+		this,
+		&ThisClass::UpdateSpeakerColorTransition,
+		FMath::Max(0.01f, SpeakerColorTransitionInterval),
+		true
+	);
+}
+
+void UNGJChatWidget::UpdateSpeakerColorTransition()
+{
+	SpeakerColorTransitionElapsed +=
+		FMath::Max(0.01f, SpeakerColorTransitionInterval);
+
+	const float Progress = FMath::Clamp(
+		SpeakerColorTransitionElapsed
+			/ FMath::Max(KINDA_SMALL_NUMBER, SpeakerColorTransitionDuration),
+		0.0f,
+		1.0f
+	);
+	const float SmoothProgress = FMath::SmoothStep(0.0f, 1.0f, Progress);
+
+	ApplySpeakerColorAmounts(
+		FMath::Lerp(
+			SpeakerTransitionStartLeft,
+			SpeakerTransitionTargetLeft,
+			SmoothProgress
+		),
+		FMath::Lerp(
+			SpeakerTransitionStartRight,
+			SpeakerTransitionTargetRight,
+			SmoothProgress
+		)
+	);
+
+	if (Progress >= 1.0f)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().ClearTimer(
+				SpeakerColorTransitionTimerHandle
+			);
+		}
+	}
+}
+
+void UNGJChatWidget::ApplySpeakerColorAmounts(
+	const float LeftAmount,
+	const float RightAmount
+)
+{
+	CurrentLeftSpeakerColorAmount = FMath::Clamp(LeftAmount, 0.0f, 1.0f);
+	CurrentRightSpeakerColorAmount = FMath::Clamp(RightAmount, 0.0f, 1.0f);
+
+	if (LeftSpeakerEffectMaterial)
+	{
+		LeftSpeakerEffectMaterial->SetScalarParameterValue(
+			SpeakerColorParameterName,
+			CurrentLeftSpeakerColorAmount
+		);
+	}
+
+	if (RightSpeakerEffectMaterial)
+	{
+		RightSpeakerEffectMaterial->SetScalarParameterValue(
+			SpeakerColorParameterName,
+			CurrentRightSpeakerColorAmount
+		);
+	}
 }
 
 void UNGJChatWidget::ShowSuccessBackground()
@@ -637,12 +1290,19 @@ void UNGJChatWidget::ShowSuccessBackground()
 		World->GetTimerManager().ClearTimer(FailureBackgroundTimerHandle);
 	}
 
-	if (!ApplyStageBackgroundImage(CurrentSuccessBackgroundImage))
+	if (ApplyStageBackgroundImages(
+		CurrentLeftSuccessBackgroundImage,
+		CurrentRightSuccessBackgroundImage
+	))
+	{
+		USoundSubsystem::Get(this).PlaySFXByName(TEXT("Win"));
+	}
+	else
 	{
 		UE_LOG(
 			LogTemp,
 			Warning,
-			TEXT("StageIndex %d의 SuccessBackgroundImage가 비어 있습니다."),
+			TEXT("StageIndex %d의 Left/Right SuccessBackgroundImage 중 설정되지 않은 이미지가 있습니다."),
 			CurrentStageIndex
 		);
 	}
@@ -650,18 +1310,29 @@ void UNGJChatWidget::ShowSuccessBackground()
 
 void UNGJChatWidget::ShowFailureBackground()
 {
-	if (!ApplyStageBackgroundImage(CurrentFailureBackgroundImage))
+	if (!ApplyStageBackgroundImages(
+		CurrentLeftFailureBackgroundImage,
+		CurrentRightFailureBackgroundImage
+	))
 	{
 		UE_LOG(
 			LogTemp,
 			Warning,
-			TEXT("StageIndex %d의 FailureBackgroundImage가 비어 있습니다."),
+			TEXT("StageIndex %d의 Left/Right FailureBackgroundImage 중 설정되지 않은 이미지가 있습니다."),
 			CurrentStageIndex
 		);
-		return;
 	}
 
-	if (FailureBackgroundDisplayDuration <= 0.0f || !GetWorld())
+	const float DisplayDuration =
+		IsEndlessMode() && EndlessModeSubsystem
+			? FMath::Max(
+				0.0f,
+				EndlessModeSubsystem->GetConfiguration()
+					.FailImageDisplayDuration
+			)
+			: FailureBackgroundDisplayDuration;
+
+	if (DisplayDuration <= 0.0f || !GetWorld())
 	{
 		RestoreDefaultBackground();
 		return;
@@ -671,7 +1342,7 @@ void UNGJChatWidget::ShowFailureBackground()
 		FailureBackgroundTimerHandle,
 		this,
 		&ThisClass::RestoreDefaultBackground,
-		FailureBackgroundDisplayDuration,
+		DisplayDuration,
 		false
 	);
 }
@@ -683,14 +1354,27 @@ void UNGJChatWidget::RestoreDefaultBackground()
 		World->GetTimerManager().ClearTimer(FailureBackgroundTimerHandle);
 	}
 
-	ApplyStageBackgroundImage(CurrentDefaultBackgroundImage, true);
+	ApplyStageBackgroundImages(
+		CurrentLeftDefaultBackgroundImage,
+		CurrentRightDefaultBackgroundImage,
+		true
+	);
 }
 
 void UNGJChatWidget::ScheduleCorrectAnswerCompletion()
 {
 	SetPromptInputActive(false);
 
-	if (PostAnswerCompletionDelay <= 0.0f || !GetWorld())
+	const float CompletionDelay =
+		IsEndlessMode() && EndlessModeSubsystem
+			? FMath::Max(
+				0.0f,
+				EndlessModeSubsystem->GetConfiguration()
+					.SuccessImageDisplayDuration
+			)
+			: PostAnswerCompletionDelay;
+
+	if (CompletionDelay <= 0.0f || !GetWorld())
 	{
 		CompleteGameWithCorrectAnswer();
 		return;
@@ -700,7 +1384,7 @@ void UNGJChatWidget::ScheduleCorrectAnswerCompletion()
 		CorrectAnswerTimerHandle,
 		this,
 		&ThisClass::CompleteGameWithCorrectAnswer,
-		PostAnswerCompletionDelay,
+		CompletionDelay,
 		false
 	);
 }
@@ -748,8 +1432,6 @@ void UNGJChatWidget::HandleChatTextChanged(const FText& Text)
 	FString FilteredInput;
 	FilteredInput.Reserve(Input.Len());
 	bool bRemovedEnglish = false;
-	bool bRemovedSpecialCharacter = false;
-	bool bExceededCharacterLimit = false;
 
 	for (const TCHAR Character : Input)
 	{
@@ -759,88 +1441,18 @@ void UNGJChatWidget::HandleChatTextChanged(const FText& Text)
 			continue;
 		}
 
-		if (IsDisallowedSpecialCharacter(Character))
-		{
-			bRemovedSpecialCharacter = true;
-			continue;
-		}
-
 		FilteredInput.AppendChar(Character);
 	}
 
-	const int32 SafeMaxInputLength = FMath::Max(1, MaxChatInputLength);
-	if (FilteredInput.Len() > SafeMaxInputLength)
-	{
-		FilteredInput.LeftInline(SafeMaxInputLength);
-		bExceededCharacterLimit = true;
-	}
-
-	if (!bRemovedEnglish && !bRemovedSpecialCharacter && !bExceededCharacterLimit)
+	if (!bRemovedEnglish)
 	{
 		return;
 	}
 
-	if (bRemovedEnglish)
-	{
-		ShowChatInputError(FText::FromString(TEXT("영문은 입력할 수 없습니다.")));
-	}
-	else if (bRemovedSpecialCharacter)
-	{
-		ShowChatInputError(
-			FText::FromString(TEXT("물음표(?)와 느낌표(!) 외의 특수문자는 입력할 수 없습니다."))
-		);
-	}
-	else
-	{
-		ShowChatInputError(
-			FText::Format(
-				FText::FromString(TEXT("최대 {0}자까지만 입력할 수 있습니다.")),
-				FText::AsNumber(SafeMaxInputLength)
-			)
-		);
-	}
+	ShowChatInputError(FText::FromString(TEXT("영문은 입력할 수 없습니다.")));
 
 	TGuardValue<bool> UpdatingGuard(bUpdatingChatInputText, true);
 	ChatInputBox->SetText(FText::FromString(FilteredInput));
-}
-
-FReply UNGJChatWidget::HandleChatInputKeyChar(
-	const FGeometry&,
-	const FCharacterEvent& CharacterEvent
-)
-{
-	const TCHAR Character = CharacterEvent.GetCharacter();
-	if (IsEnglishLetter(Character))
-	{
-		ShowChatInputError(FText::FromString(TEXT("영문은 입력할 수 없습니다.")));
-		return FReply::Handled();
-	}
-
-	if (IsDisallowedSpecialCharacter(Character))
-	{
-		ShowChatInputError(
-			FText::FromString(TEXT("물음표(?)와 느낌표(!) 외의 특수문자는 입력할 수 없습니다."))
-		);
-		return FReply::Handled();
-	}
-
-	const int32 SafeMaxInputLength = FMath::Max(1, MaxChatInputLength);
-	const bool bHasSelection = SlateChatInput && SlateChatInput->AnyTextSelected();
-	const bool bReachedCharacterLimit = ChatInputBox
-		&& ChatInputBox->GetText().ToString().Len() >= SafeMaxInputLength;
-
-	if (FChar::IsPrint(Character) && bReachedCharacterLimit && !bHasSelection)
-	{
-		ShowChatInputError(
-			FText::Format(
-				FText::FromString(TEXT("최대 {0}자까지만 입력할 수 있습니다.")),
-				FText::AsNumber(SafeMaxInputLength)
-			)
-		);
-		return FReply::Handled();
-	}
-
-	return FReply::Unhandled();
 }
 
 void UNGJChatWidget::PlayInvalidInputShake()
@@ -921,6 +1533,7 @@ void UNGJChatWidget::StopInvalidInputShake()
 
 void UNGJChatWidget::ShowChatInputError(const FText& ErrorMessage)
 {
+	USoundSubsystem::Get(this).PlaySFXByName(TEXT("WrongRequest"));
 	PlayInvalidInputShake();
 
 	if (!ChatErrorText)
@@ -1027,19 +1640,24 @@ void UNGJChatWidget::HandleResponseReceived(FString ResponseText)
 	}
 
 	bWaitingForAIResponse = false;
-	bPendingAIResponseConsumesHP = false;
+	bPendingAIResponseAppliesPenalty = false;
 	ResponseText = ResponseText.TrimStartAndEnd();
 
 	if (ResponseText.IsEmpty())
 	{
-		ResolveAIWaitingBubble(AIRequestFailedText);
+		ResolveFailedAIResponse();
 		return;
 	}
 
-	bPendingAIResponseConsumesHP = true;
+	bPendingAIResponseAppliesPenalty = true;
 	bCorrectAnswerPending = IsCorrectAIResponse(ResponseText);
 	if (bCorrectAnswerPending)
 	{
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().ClearTimer(StageCountdownTimerHandle);
+		}
+		bStageTimerStarted = false;
 		SetPromptInputActive(false);
 	}
 
@@ -1048,8 +1666,12 @@ void UNGJChatWidget::HandleResponseReceived(FString ResponseText)
 
 void UNGJChatWidget::HandleRequestFailed(const int32 StatusCode, FString ErrorMessage)
 {
+	if (bGameFinished)
+	{
+		return;
+	}
+
 	bWaitingForAIResponse = false;
-	bPendingAIResponseConsumesHP = false;
 	UE_LOG(
 		LogTemp,
 		Error,
@@ -1057,15 +1679,14 @@ void UNGJChatWidget::HandleRequestFailed(const int32 StatusCode, FString ErrorMe
 		StatusCode,
 		*ErrorMessage
 	);
-	ResolveAIWaitingBubble(AIRequestFailedText);
+	ResolveFailedAIResponse();
 }
 
 void UNGJChatWidget::HandleBubbleTypingUpdated()
 {
-	if (ConversationScrollBox)
-	{
-		ConversationScrollBox->ScrollToEnd();
-	}
+	// 말풍선은 최종 문장 크기를 미리 확보하므로 글자마다 스크롤을
+	// 다시 계산하지 않습니다. 매 프레임 ScrollToEnd를 호출하면
+	// Slate 레이아웃 갱신과 충돌해 말풍선이 위아래로 진동할 수 있습니다.
 }
 
 void UNGJChatWidget::HandleBubbleTypingFinished()
@@ -1076,7 +1697,7 @@ void UNGJChatWidget::HandleBubbleTypingFinished()
 		bTypingAIResponse && ActiveBubble && ActiveBubble == WaitingAIBubble;
 	const bool bFinishedIncorrectAIResponse =
 		bFinishedAIResponse
-		&& bPendingAIResponseConsumesHP
+		&& bPendingAIResponseAppliesPenalty
 		&& !bCorrectAnswerPending;
 
 	if (ActiveBubble)
@@ -1085,6 +1706,7 @@ void UNGJChatWidget::HandleBubbleTypingFinished()
 		ActiveBubble->OnTypingFinished.RemoveDynamic(this, &ThisClass::HandleBubbleTypingFinished);
 		ActiveBubble = nullptr;
 	}
+	ClearActiveSpeakerVisual();
 
 	if (bFinishedAIWaitingText)
 	{
@@ -1094,7 +1716,7 @@ void UNGJChatWidget::HandleBubbleTypingFinished()
 	if (bFinishedAIResponse)
 	{
 		bTypingAIResponse = false;
-		bPendingAIResponseConsumesHP = false;
+		bPendingAIResponseAppliesPenalty = false;
 		WaitingAIBubble = nullptr;
 		WaitingAIMessageIndex = INDEX_NONE;
 	}
@@ -1125,7 +1747,7 @@ void UNGJChatWidget::HandleBubbleTypingFinished()
 	if (bFinishedIncorrectAIResponse)
 	{
 		ShowFailureBackground();
-		if (ConsumeHPForIncorrectAIResponse())
+		if (ApplyIncorrectAnswerTimePenalty())
 		{
 			return;
 		}
@@ -1178,6 +1800,12 @@ void UNGJChatWidget::HandleStageChanged(
 		PreviousStageIndex,
 		NewStageIndex
 	);
+
+	if (IsEndlessMode())
+	{
+		return;
+	}
+
 	StartStageConversationByIndex(NewStageIndex);
 }
 
@@ -1201,6 +1829,11 @@ void UNGJChatWidget::SubmitCurrentPrompt()
 		return;
 	}
 
+	if (RejectPromptContainingAnswer(Prompt))
+	{
+		return;
+	}
+
 	if (!ValidatePrompt(Prompt))
 	{
 		FocusChatInput();
@@ -1221,12 +1854,16 @@ void UNGJChatWidget::SubmitCurrentPrompt()
 
 	if (OpenAISubsystem)
 	{
-		OpenAISubsystem->SendPrompt(Prompt);
+		USoundSubsystem::Get(this).PlaySFXByName(TEXT("ChatRequestedSFX"));
+		OpenAISubsystem->SendPromptWithInstructions(
+			Prompt,
+			CurrentAICharacterInstructions
+		);
 	}
 	else
 	{
 		bWaitingForAIResponse = false;
-		ResolveAIWaitingBubble(AIRequestFailedText);
+		ResolveFailedAIResponse();
 	}
 }
 
@@ -1309,6 +1946,63 @@ bool UNGJChatWidget::ValidatePrompt(const FString& Prompt)
 	return true;
 }
 
+bool UNGJChatWidget::DoesPromptContainAnswer(const FString& Prompt) const
+{
+	const FString Answer = CurrentAnswerWord.TrimStartAndEnd();
+	return !Answer.IsEmpty() && Prompt.Contains(Answer, ESearchCase::IgnoreCase);
+}
+
+bool UNGJChatWidget::RejectPromptContainingAnswer(const FString& Prompt)
+{
+	if (!DoesPromptContainAnswer(Prompt) || !ChatInputBox)
+	{
+		return false;
+	}
+
+	if (FSlateApplication::IsInitialized())
+	{
+		FSlateApplication::Get().ClearKeyboardFocus(EFocusCause::Cleared);
+	}
+	ChatInputBox->SetText(FText::GetEmpty());
+
+	ShowChatInputError(
+		FText::FromString(TEXT("정답이 포함된 문장은 입력할 수 없습니다"))
+	);
+
+	const bool bStageEnded = ApplyIncorrectAnswerTimePenalty();
+	if (!bStageEnded)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().ClearTimer(ChatInputFocusRestoreTimerHandle);
+			ChatInputFocusRestoreTimerHandle = World->GetTimerManager().SetTimerForNextTick(
+				this,
+				&ThisClass::RestoreChatInputAfterRejection
+			);
+		}
+		else
+		{
+			RestoreChatInputAfterRejection();
+		}
+	}
+
+	return true;
+}
+
+void UNGJChatWidget::RestoreChatInputAfterRejection()
+{
+	if (!IsChatInputActive())
+	{
+		return;
+	}
+
+	FocusChatInput();
+
+	const TSharedRef<SEditableText> SlateEditableText =
+		StaticCastSharedRef<SEditableText>(ChatInputBox->TakeWidget());
+	SlateEditableText->EnableTextInputMethodContext();
+}
+
 void UNGJChatWidget::DisplayNextMessage()
 {
 	if (ActiveBubble || NextMessageIndex >= ConversationMessages.Num())
@@ -1340,9 +2034,23 @@ void UNGJChatWidget::DisplayNextMessage()
 	UVerticalBoxSlot* BubbleSlot = ConversationList->AddChildToVerticalBox(Bubble);
 	BubbleSlot->SetHorizontalAlignment(Message.Speaker == ENGJChatSpeaker::Player ? HAlign_Left : HAlign_Right);
 	BubbleSlot->SetVerticalAlignment(VAlign_Top);
-	BubbleSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, BubbleSpacing));
+	BubbleSlot->SetPadding(FMargin(
+		BubbleSidePadding,
+		0.0f,
+		BubbleSidePadding,
+		BubbleSpacing
+	));
 
-	Bubble->ConfigureMessage(Message, TypingInterval);
+	const FString AnswerWordForBubble =
+		Message.Speaker == ENGJChatSpeaker::AI
+		&& IsCorrectAIResponse(Message.Text.ToString())
+			? CurrentAnswerWord
+			: FString();
+	Bubble->ConfigureMessage(
+		Message,
+		TypingInterval,
+		AnswerWordForBubble
+	);
 	Bubble->OnTypingUpdated.AddUniqueDynamic(this, &ThisClass::HandleBubbleTypingUpdated);
 	Bubble->OnTypingFinished.AddUniqueDynamic(this, &ThisClass::HandleBubbleTypingFinished);
 
@@ -1353,6 +2061,7 @@ void UNGJChatWidget::DisplayNextMessage()
 	}
 
 	ConversationScrollBox->ScrollToEnd();
+	SetActiveSpeakerVisual(Message.Speaker);
 	Bubble->StartTyping();
 }
 
@@ -1381,7 +2090,11 @@ void UNGJChatWidget::UpdatePromptAvailability()
 
 	if (bCanInput)
 	{
-		FocusChatInput();
+		StartStageCountdown();
+		if (!bGameFinished)
+		{
+			FocusChatInput();
+		}
 	}
 }
 
@@ -1439,6 +2152,191 @@ void UNGJChatWidget::SetPromptInputActive(const bool bActive)
 	}
 }
 
+void UNGJChatWidget::StartStageCountdown()
+{
+	if (bStageTimerStarted
+		|| bGameFinished
+		|| CurrentStageIndex == INDEX_NONE)
+	{
+		return;
+	}
+
+	bStageTimerStarted = true;
+	if (RemainingTime <= 0 || !GetWorld())
+	{
+		FinishStageByTimeout();
+		return;
+	}
+
+	GetWorld()->GetTimerManager().SetTimer(
+		StageCountdownTimerHandle,
+		this,
+		&ThisClass::AdvanceStageCountdown,
+		FMath::Max(0.01f, TimerUpdateInterval),
+		true
+	);
+}
+
+void UNGJChatWidget::AdvanceStageCountdown()
+{
+	if (bGameFinished)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().ClearTimer(StageCountdownTimerHandle);
+		}
+		return;
+	}
+
+	RemainingTime = FMath::Max(
+		0.0f,
+		RemainingTime - FMath::Max(0.01f, TimerUpdateInterval)
+	);
+	UpdateTimerBar();
+
+	if (RemainingTime <= 0)
+	{
+		FinishStageByTimeout();
+	}
+}
+
+void UNGJChatWidget::UpdateTimerBar()
+{
+	if (!TimerBar)
+	{
+		return;
+	}
+
+	const float TimeRatio = CurrentTimeLimit > 0
+		? RemainingTime / static_cast<float>(CurrentTimeLimit)
+		: 0.0f;
+	const float ClampedTimeRatio = FMath::Clamp(TimeRatio, 0.0f, 1.0f);
+
+	TimerBar->SetPercent(ClampedTimeRatio);
+	TimerBar->SetFillColorAndOpacity(
+		FLinearColor::LerpUsingHSV(
+			TimerEndColor,
+			TimerStartColor,
+			ClampedTimeRatio
+		)
+	);
+}
+
+void UNGJChatWidget::UpdateScoreText()
+{
+	if (!ScoreText)
+	{
+		return;
+	}
+
+	const int32 TotalScore = UScoreSubsystem::Get(this).GetTotalScore();
+	ScoreText->SetText(
+		FText::Format(
+			FText::FromString(TEXT("{0}점")),
+			FText::AsNumber(TotalScore)
+		)
+	);
+}
+
+void UNGJChatWidget::FinishStageByTimeout()
+{
+	if (bGameFinished)
+	{
+		return;
+	}
+
+	bGameFinished = true;
+	bStageTimerStarted = false;
+	bCorrectAnswerPending = false;
+	bWaitingForAIResponse = false;
+	bAIWaitingBubblePending = false;
+	bTypingAIWaitingText = false;
+	bTypingAIResponse = false;
+	bAIResponseDelayElapsed = false;
+	bPendingAIResponseAppliesPenalty = false;
+	PendingAIResponseText = FText::GetEmpty();
+	SetPromptInputActive(false);
+
+	if (UWorld* World = GetWorld())
+	{
+		FTimerManager& TimerManager = World->GetTimerManager();
+		TimerManager.ClearTimer(StageCountdownTimerHandle);
+		TimerManager.ClearTimer(NextMessageTimerHandle);
+		TimerManager.ClearTimer(PromptActivationTimerHandle);
+		TimerManager.ClearTimer(AIResponseDelayTimerHandle);
+		TimerManager.ClearTimer(AIWaitingBubbleTimerHandle);
+		TimerManager.ClearTimer(CorrectAnswerTimerHandle);
+	}
+
+	if (ActiveBubble)
+	{
+		ActiveBubble->OnTypingUpdated.RemoveDynamic(
+			this,
+			&ThisClass::HandleBubbleTypingUpdated
+		);
+		ActiveBubble->OnTypingFinished.RemoveDynamic(
+			this,
+			&ThisClass::HandleBubbleTypingFinished
+		);
+		ActiveBubble->StopTyping();
+		ActiveBubble = nullptr;
+	}
+
+	WaitingAIBubble = nullptr;
+	WaitingAIMessageIndex = INDEX_NONE;
+	ClearActiveSpeakerVisual();
+
+	if (OpenAISubsystem)
+	{
+		OpenAISubsystem->ResetConversation();
+	}
+
+	if (IsEndlessMode() && EndlessModeSubsystem)
+	{
+		EndlessModeSubsystem->EndCurrentRound();
+		ShowFailureBackground();
+
+		const float ResultDelay = FMath::Max(
+			0.0f,
+			EndlessModeSubsystem->GetConfiguration().FailImageDisplayDuration
+		);
+		if (ResultDelay <= 0.0f || !GetWorld())
+		{
+			CompleteEndlessModeAfterTimeout();
+			return;
+		}
+
+		GetWorld()->GetTimerManager().SetTimer(
+			EndlessTransitionTimerHandle,
+			this,
+			&ThisClass::CompleteEndlessModeAfterTimeout,
+			ResultDelay,
+			false
+		);
+		return;
+	}
+
+	ShowFailureBackground();
+	ScheduleStageTimeoutCompletion();
+}
+
+void UNGJChatWidget::CompleteEndlessModeAfterTimeout()
+{
+	if (!IsEndlessMode() || !EndlessModeSubsystem)
+	{
+		return;
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(EndlessTransitionTimerHandle);
+	}
+
+	OnEndlessModeFinished.Broadcast(
+		UScoreSubsystem::Get(this).GetTotalScore()
+	);
+}
+
 bool UNGJChatWidget::IsCorrectAIResponse(const FString& ResponseText) const
 {
 	if (CurrentAnswerWord.IsEmpty())
@@ -1449,7 +2347,10 @@ bool UNGJChatWidget::IsCorrectAIResponse(const FString& ResponseText) const
 	const FString NormalizedResponse = NormalizeAnswerText(ResponseText);
 	const FString NormalizedAnswer = NormalizeAnswerText(CurrentAnswerWord);
 	return !NormalizedAnswer.IsEmpty()
-		&& NormalizedResponse.Equals(NormalizedAnswer, ESearchCase::IgnoreCase);
+		&& NormalizedResponse.Contains(
+			NormalizedAnswer,
+			ESearchCase::IgnoreCase
+		);
 }
 
 void UNGJChatWidget::CompleteGameWithCorrectAnswer()
@@ -1462,85 +2363,148 @@ void UNGJChatWidget::CompleteGameWithCorrectAnswer()
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(CorrectAnswerTimerHandle);
+		World->GetTimerManager().ClearTimer(StageCountdownTimerHandle);
 	}
 
-	bGameFinished = true;
-	bCorrectAnswerPending = false;
-	SetPromptInputActive(false);
-	OnCorrectAnswerFound.Broadcast(CurrentAnswerWord, PlayerAttemptCount);
-}
-
-void UNGJChatWidget::UpdateHPText()
-{
-	if (!HPCountText)
+	if (IsEndlessMode() && EndlessModeSubsystem)
 	{
+		bStageTimerStarted = false;
+		bCorrectAnswerPending = false;
+		bWaitingForAIResponse = false;
+		SetPromptInputActive(false);
+
+		if (!EndlessModeSubsystem->CompleteCurrentRound())
+		{
+			return;
+		}
+
+		UScoreSubsystem& ScoreSubsystem = UScoreSubsystem::Get(this);
+		const int32 CurrentRound = EndlessModeSubsystem->GetCurrentRound();
+		const float ScoreMultiplier =
+			EndlessModeSubsystem->GetConfiguration().GetScoreMultiplierForRound(
+				CurrentRound
+			);
+		const int32 EarnedScore = ScoreSubsystem.AddTimeScore(
+			CurrentTimeLimit,
+			RemainingTime,
+			ScoreMultiplier
+		);
+		UpdateScoreText();
+		UE_LOG(
+			LogTemp,
+			Log,
+			TEXT("Endless round %d score: +%d (x%.2f), total=%d, time=%.1f/%d"),
+			CurrentRound,
+			EarnedScore,
+			ScoreMultiplier,
+			ScoreSubsystem.GetTotalScore(),
+			RemainingTime,
+			CurrentTimeLimit
+		);
+
+		RestoreDefaultBackground();
+		const float NextRoundDelay = FMath::Max(
+			0.0f,
+			EndlessModeSubsystem->GetConfiguration().NextRoundPopupDelay
+		);
+		if (NextRoundDelay <= 0.0f || !GetWorld())
+		{
+			StartNextEndlessRound();
+			return;
+		}
+
+		GetWorld()->GetTimerManager().SetTimer(
+			EndlessTransitionTimerHandle,
+			FTimerDelegate::CreateWeakLambda(
+				this,
+				[this]()
+				{
+					StartNextEndlessRound();
+				}
+			),
+			NextRoundDelay,
+			false
+		);
 		return;
 	}
 
-	const int32 SafeMaxHP = FMath::Max(1, MaxHP);
-	HPCountText->SetText(FText::FromString(FString::Printf(
-		TEXT("%d/%d"),
-		FMath::Clamp(CurrentHP, 0, SafeMaxHP),
-		SafeMaxHP
-	)));
+	bGameFinished = true;
+	bStageTimerStarted = false;
+	bCorrectAnswerPending = false;
+	SetPromptInputActive(false);
+
+	UScoreSubsystem& ScoreSubsystem = UScoreSubsystem::Get(this);
+	const int32 EarnedScore = ScoreSubsystem.AddTimeScore(
+		CurrentTimeLimit,
+		RemainingTime
+	);
+	UpdateScoreText();
+	UE_LOG(
+		LogTemp,
+		Log,
+		TEXT("Stage score: %d, time=%.1f/%d"),
+		EarnedScore,
+		RemainingTime,
+		CurrentTimeLimit
+	);
+	OnCorrectAnswerFound.Broadcast(CurrentAnswerWord, ScoreSubsystem.GetTotalScore());
 }
 
-bool UNGJChatWidget::ConsumeHPForIncorrectAIResponse()
+bool UNGJChatWidget::ApplyIncorrectAnswerTimePenalty()
 {
 	if (bGameFinished)
 	{
 		return true;
 	}
 
-	CurrentHP = FMath::Max(0, CurrentHP - 1);
-	UpdateHPText();
+	const float PreviousRemainingTime = RemainingTime;
+	const int32 Penalty = FMath::Max(0, CurrentIncorrectAnswerTimePenalty);
+	RemainingTime = FMath::Max(
+		0.0f,
+		RemainingTime - Penalty
+	);
+	UE_LOG(
+		LogTemp,
+		Log,
+		TEXT("Incorrect answer timer penalty: %.1f -> %.1f (-%d)"),
+		PreviousRemainingTime,
+		RemainingTime,
+		Penalty
+	);
+	UpdateTimerBar();
 
-	if (CurrentHP > 0)
+	if (RemainingTime > 0)
 	{
 		return false;
 	}
 
-	bGameFinished = true;
-	bCorrectAnswerPending = false;
-	SetPromptInputActive(false);
-
-	if (UWorld* World = GetWorld())
-	{
-		World->GetTimerManager().ClearTimer(PromptActivationTimerHandle);
-	}
-
-	ScheduleHPDepletionCompletion();
+	FinishStageByTimeout();
 	return true;
 }
 
-void UNGJChatWidget::ScheduleHPDepletionCompletion()
+void UNGJChatWidget::ScheduleStageTimeoutCompletion()
 {
-	if (HPDepletionResultDelay <= 0.0f || !GetWorld())
+	if (StageTimeoutResultDelay <= 0.0f || !GetWorld())
 	{
-		CompleteGameWithHPDepleted();
+		CompleteStageTimeout();
 		return;
 	}
 
 	GetWorld()->GetTimerManager().SetTimer(
-		HPDepletionTimerHandle,
+		StageTimeoutResultTimerHandle,
 		this,
-		&ThisClass::CompleteGameWithHPDepleted,
-		HPDepletionResultDelay,
+		&ThisClass::CompleteStageTimeout,
+		StageTimeoutResultDelay,
 		false
 	);
 }
 
-void UNGJChatWidget::CompleteGameWithHPDepleted()
+void UNGJChatWidget::CompleteStageTimeout()
 {
-	if (CurrentHP > 0)
-	{
-		return;
-	}
-
 	if (UWorld* World = GetWorld())
 	{
-		World->GetTimerManager().ClearTimer(HPDepletionTimerHandle);
+		World->GetTimerManager().ClearTimer(StageTimeoutResultTimerHandle);
 	}
 
-	OnHPDepleted.Broadcast(PlayerAttemptCount);
+	OnStageTimedOut.Broadcast(UScoreSubsystem::Get(this).GetTotalScore());
 }

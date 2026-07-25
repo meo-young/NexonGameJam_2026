@@ -5,7 +5,8 @@
 #include "NGJMainMenuWidget.generated.h"
 
 class UButton;
-class UCheckBox;
+class UProgressBar;
+class USlider;
 
 /** 메인 메뉴 설정 확인이 완료되었을 때 호출되는 델리게이트입니다. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FNGJMainMenuSettingsConfirmed);
@@ -20,13 +21,13 @@ class NEXONGAMEJAM_API UNGJMainMenuWidget : public UNGJUserWidget
 // User Widget Function
 // ─────────────────────────────────────────────────────────────
 protected:
-	/** BGM·효과음 CheckBox와 확인 버튼 이벤트를 등록합니다. */
+	/** BGM·효과음 Slider와 확인 버튼 이벤트를 등록합니다. */
 	virtual void NativeOnInitialized() override;
 
-	/** 현재 사운드 설정을 두 CheckBox에 표시합니다. */
+	/** 현재 사운드 볼륨을 두 Slider와 ProgressBar에 표시합니다. */
 	virtual void NativeConstruct() override;
 
-	/** CheckBox와 확인 버튼 이벤트를 정리합니다. */
+	/** Slider와 확인 버튼 이벤트를 정리합니다. */
 	virtual void NativeDestruct() override;
 
 
@@ -43,13 +44,13 @@ public:
 // Settings Function
 // ─────────────────────────────────────────────────────────────
 protected:
-	/** BGM CheckBox 상태를 SoundSubsystem에 즉시 적용합니다. */
+	/** BGM Slider 값을 SoundSubsystem과 ProgressBar에 즉시 적용합니다. */
 	UFUNCTION()
-	void HandleBGMToggleChanged(bool bIsChecked);
+	void HandleBGMVolumeChanged(float Value);
 
-	/** 효과음 CheckBox 상태를 SoundSubsystem에 즉시 적용합니다. */
+	/** 효과음 Slider 값을 SoundSubsystem과 ProgressBar에 즉시 적용합니다. */
 	UFUNCTION()
-	void HandleSFXToggleChanged(bool bIsChecked);
+	void HandleSFXVolumeChanged(float Value);
 
 	/** 설정 완료 이벤트를 호출하고 현재 위젯을 닫습니다. */
 	UFUNCTION()
@@ -60,13 +61,21 @@ protected:
 // Widget Variable
 // ─────────────────────────────────────────────────────────────
 protected:
-	/** BGM 활성화 여부를 변경하는 CheckBox입니다. */
+	/** 현재 BGM 볼륨을 표시하는 ProgressBar입니다. */
 	UPROPERTY(meta = (BindWidget))
-	TObjectPtr<UCheckBox> BGMToggle;
+	TObjectPtr<UProgressBar> BGMBar;
 
-	/** 효과음 활성화 여부를 변경하는 CheckBox입니다. */
+	/** BGM 볼륨을 조절하는 Slider입니다. */
 	UPROPERTY(meta = (BindWidget))
-	TObjectPtr<UCheckBox> SFXToggle;
+	TObjectPtr<USlider> BGMSlider;
+
+	/** 현재 효과음 볼륨을 표시하는 ProgressBar입니다. */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UProgressBar> SFXBar;
+
+	/** 효과음 볼륨을 조절하는 Slider입니다. */
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<USlider> SFXSlider;
 
 	/** 설정 화면을 닫는 확인 버튼입니다. */
 	UPROPERTY(meta = (BindWidget))
